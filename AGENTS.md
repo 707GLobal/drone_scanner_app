@@ -122,7 +122,7 @@ release 构建开启 minify + shrinkResources；腾讯 SDK 自带 consumer rules
   `MiniJson.kt`（自写极简 JSON，避免 org.json 在 JVM 单测里是桩）、`PackStore.kt`（**多包**目录/导入/删除/大小/旧包迁移）、
   `AirspaceRepository.kt`（每层选包 → 数据源 + 瓦片 LRU）、`AirspaceState.kt`（catalogs/packs 可观察状态）、
   `LocalPackSource.kt`、`DemoAirspaceSource.kt`（演示模式下的演示空域，矢量）。
-  数据包格式见 `tools/README.md`，示例包用 `tools/make_sample_airspace_pack.py` 生成。
+  数据包格式与抓取工具文档统一在 `tools/uom_map_capture/README.md`（单文件），示例包用 `tools/make_sample_airspace_pack.py` 生成。
 - `screens/LayerSettingsScreen.kt` — **图层设置**独立页（与搜索/显示/日志并列）：页首一句总说明，
   之后**每个图层一个区块**（色块 + 图层名 + 数据包下拉 +「导入」「删除」）；`SettingsScaffold` 统一外壳（必须铺 `colors.background`）。
 - `components/Components.kt` — 通用组件：`PulseDot`、`FrostedPill`、`FrostedBar`、`ScanningSpinner`、

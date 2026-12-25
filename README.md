@@ -62,7 +62,7 @@ Remote ID 广播（ASTM F3411 / ASD-STAN EN 4709-002），解包后在腾讯地�
 - **演示模式**：开启演示模式、且该图层尚未选择数据包时，会在演示无人机附近显示一个演示空域
   （带「演示」标记，不会覆盖真实数据）。
 
-数据包格式与生成脚本见 [`tools/README.md`](tools/README.md)。
+数据包格式与抓取工具说明见 [`tools/uom_map_capture/README.md`](tools/uom_map_capture/README.md)（抓取相关文档统一维护在抓取子仓库）。
 
 ### 应用日志
 
@@ -129,7 +129,7 @@ Windows 下请使用 `gradlew.bat`。
 python tools/make_sample_airspace_pack.py   # 产出 tools/sample-airspace-pack.zip
 ```
 
-数据包格式说明见 [`tools/README.md`](tools/README.md)。
+数据包格式说明见 [`tools/uom_map_capture/README.md`](tools/uom_map_capture/README.md#app-离线包格式)。
 
 ### 腾讯地图 Key
 
