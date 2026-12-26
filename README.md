@@ -1,4 +1,15 @@
+<div align="center">
+
 # 无人机检测（Drone Scanner）
+
+**Android 无人机 Remote ID（RID）检测应用**
+
+[![GitHub release](https://img.shields.io/github/v/release/707GLobal/drone_scanner_app?style=flat-square&label=release)](https://github.com/707GLobal/drone_scanner_app/releases/latest)
+[![License](https://img.shields.io/github/license/707GLobal/drone_scanner_app?style=flat-square)](LICENSE)
+[![Android](https://img.shields.io/badge/Android-8.0%2B-3DDC84?style=flat-square&logo=android&logoColor=white)](https://developer.android.com)
+[![GitHub stars](https://img.shields.io/github/stars/707GLobal/drone_scanner_app?style=flat-square&logo=github)](https://github.com/707GLobal/drone_scanner_app/stargazers)
+
+</div>
 
 Android 无人机 **Remote ID（RID）检测**应用：通过蓝牙与 Wi-Fi 监听附近无人机的
 Remote ID 广播（ASTM F3411 / ASD-STAN EN 4709-002），解包后在腾讯地图上实时展示
@@ -11,6 +22,16 @@ Remote ID 广播（ASTM F3411 / ASD-STAN EN 4709-002），解包后在腾讯地�
 - 系统要求：Android 8.0（API 26）及以上；**Wi-Fi 检测通道需 Android 11（API 30）及以上**
 
 > ⚠️ 请仅在你拥有合法权限的区域使用本应用，遵守所在国家/地区的无线电与隐私法规。
+
+## 目录
+
+- [功能特性](#功能特性)
+- [获取软件](#获取软件)
+- [权限说明](#权限说明)
+- [已知限制](#已知限制)
+- [从源码构建](#从源码构建)
+- [开源许可](#开源许可)
+- [支持项目](#支持项目)
 
 ## 功能特性
 
@@ -62,7 +83,7 @@ Remote ID 广播（ASTM F3411 / ASD-STAN EN 4709-002），解包后在腾讯地�
 - **演示模式**：开启演示模式、且该图层尚未选择数据包时，会在演示无人机附近显示一个演示空域
   （带「演示」标记，不会覆盖真实数据）。
 
-数据包格式与抓取工具说明见 [`tools/uom_map_capture/README.md`](tools/uom_map_capture/README.md)（抓取相关文档统一维护在抓取子仓库）。
+抓取工具与离线包的使用见 [`tools/uom_map_capture/README.md`](tools/uom_map_capture/README.md)。
 
 ### 应用日志
 
@@ -129,7 +150,7 @@ Windows 下请使用 `gradlew.bat`。
 python tools/make_sample_airspace_pack.py   # 产出 tools/sample-airspace-pack.zip
 ```
 
-数据包格式说明见 [`tools/uom_map_capture/README.md`](tools/uom_map_capture/README.md#app-离线包格式)。
+抓取工具与离线包的使用说明见 [`tools/uom_map_capture/README.md`](tools/uom_map_capture/README.md)。
 
 ### 腾讯地图 Key
 
@@ -171,6 +192,10 @@ keystore 与口令请单独备份：丢失后无法再对已发布应用做覆�
 ## 开源许可
 
 本项目基于 [MIT License](LICENSE) 开源。
+
+## 支持项目
+
+如果喜欢我的项目，请给一个 ⭐ **[Star](https://github.com/707GLobal/drone_scanner_app/stargazers)**，感谢支持！
 
 ---
 

@@ -61,7 +61,7 @@ android {
         manifestPlaceholders["TENCENT_MAP_KEY"] = tencentMapKey ?: "YOUR_TENCENT_MAP_KEY"
 
         // 仅保留 ARM 原生库：腾讯地图 .so 携带 5 个 ABI 共 ~26MB，其中 x86/x86_64/
-        // legacy-armeabi 只服务模拟器/古董设备。RID 检测必须真机（见 AGENTS.md §6），
+        // legacy-armeabi 只服务模拟器/古董设备。RID 检测必须真机，
         // 剔除后 release APK 直减 ~16MB。如需在 x86_64 模拟器上看地图，临时加 "x86_64"。
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")

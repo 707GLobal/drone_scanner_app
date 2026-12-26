@@ -11,9 +11,10 @@
 *.hprof
 local.properties
 
-# 内部开发文档，仅本地保留，不推送到公开仓库
+# 开发文档
+/docs/
 
-# 签名密钥与口令：绝不入库（正式 keystore 应放在仓库之外的用户目录）
+# 签名密钥与口令
 *.jks
 *.keystore
 *.p12
