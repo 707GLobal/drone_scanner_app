@@ -23,13 +23,18 @@ Remote ID 广播（ASTM F3411 / ASD-STAN EN 4709-002），解包后在腾讯地�
 
 > ⚠️ 请仅在你拥有合法权限的区域使用本应用，遵守所在国家/地区的无线电与隐私法规。
 
+
+## 支持项目
+
+如果喜欢我的项目，请给一个 ⭐ **[Star](https://github.com/707GLobal/drone_scanner_app/stargazers)**，感谢支持！
+
+
 ## 目录
 
 - [功能特性](#功能特性)
 - [获取软件](#获取软件)
 - [权限说明](#权限说明)
 - [已知限制](#已知限制)
-- [从源码构建](#从源码构建)
 - [开源许可](#开源许可)
 - [支持项目](#支持项目)
 
@@ -83,18 +88,10 @@ Remote ID 广播（ASTM F3411 / ASD-STAN EN 4709-002），解包后在腾讯地�
 - **演示模式**：开启演示模式、且该图层尚未选择数据包时，会在演示无人机附近显示一个演示空域
   （带「演示」标记，不会覆盖真实数据）。
 
-抓取工具与离线包的使用见 [`tools/uom_map_capture/README.md`](tools/uom_map_capture/README.md)。
+### UOM 空域抓取工作台（工具）
 
-### UOM 抓取工作台（可选工具）
+具体代码与使用方法见位于子仓库（uom_map_capture）中的 [使用说明](tools/uom_map_capture/README.md)。
 
-仓库内 [`tools/uom_map_capture`](tools/uom_map_capture/README.md) 已改为本地四步工作台（独立子模块，不参与 APK 构建）：
-
-- 在子模块目录执行 `npm install && npm run build:web && npm start`；服务只绑定 `127.0.0.1`，交互式终端成功监听后自动打开默认浏览器。
-- 流程为 **登录 UOM → 框选范围 → 选择输出 → 抓取/生成/校验 → 完成**。默认产出 Drone Scanner 可导入的 `.zip`；MBTiles 与内部工作文件 `.uomcap` 不能直接导入当前 App。
-- 范围选择默认使用天地图矢量/影像（可在地图设置面板填写自己的 Key；无 Key 时可无底图框选），OSM 仅作显式可选回退。
-- 任务记录、root 检查点、取消/续传/重启后 `interrupted` 恢复、导出 worker/读回校验、默认关闭的诊断日志与脱敏诊断包均已实现；真实暂停仍属于 P2，未实现。
-- **仍未完成真实验收**：真实 UOM 账号登录与 WMS、天地图 Key 实际配额、真机 `PackStore.importZip` 导入与底图叠加对齐需人工验证。自动化测试、mock 与固定样例契约测试通过不等于真机通过。
-- 详细启动、日志、安全边界及已知限制见 [工具说明](tools/uom_map_capture/README.md) 与 [架构笔记](tools/uom_map_capture/docs/architecture.md)。
 
 ### 应用日志
 
@@ -106,7 +103,7 @@ Remote ID 广播（ASTM F3411 / ASD-STAN EN 4709-002），解包后在腾讯地�
   文件头记录应用、设备、系统、显示、语言与权限等环境信息。
 - 「日志设置」页可查看日志目录、统计占用与一键清理；未捕获异常会写入完整堆栈。
 
-## 获取软件
+## 获取发行软件（仅支持Android）
 
 请前往 **GitHub Releases** 下载最新版 APK：
 
@@ -143,73 +140,10 @@ Remote ID 广播（ASTM F3411 / ASD-STAN EN 4709-002），解包后在腾讯地�
 - **适飞空域数据需要自行准备**：应用不内置任何空域数据，需先在「图层设置」里导入离线数据包；
   图层颜色烘焙在瓦片中，调整配色需要重新生成数据包。
 
-## 从源码构建
-
-环境要求：JDK 21、Android SDK（compileSdk 36.1 / targetSdk 36 / minSdk 26）。
-
-```bash
-./gradlew assembleDebug        # 构建 debug APK
-./gradlew testDebugUnitTest    # 运行单元测试（51 例：RID 解析、日志、瓦片数学、坐标反解、JSON、manifest 校验、工具包契约）
-./gradlew assembleRelease      # 构建 release APK（minify + shrinkResources）
-```
-
-Windows 下请使用 `gradlew.bat`。
-
-生成一个**测试用**空域数据包（长沙附近的假区域，用于验证导入与对齐）：
-
-```bash
-python tools/make_sample_airspace_pack.py   # 产出 tools/sample-airspace-pack.zip
-```
-
-抓取工具与离线包的使用说明见 [`tools/uom_map_capture/README.md`](tools/uom_map_capture/README.md)。
-
-其中 `app/src/test/resources/fixtures/uom-tool-demo.zip` 是 UOM 工具导出的固定样例，`UomToolPackContractTest` 用 App 的 `AirspaceManifest.parse` 检查 manifest、路径、zoom 与 256px PNG 契约；该 JVM 测试仍不替代真机 `PackStore.importZip` 验收。
-
-### 腾讯地图 Key
-
-在用户级 `~/.gradle/gradle.properties` 中写入（也可用环境变量 `TENCENT_MAP_KEY`）：
-
-```properties
-tencentMapKey=<你的腾讯位置服务 Key>
-```
-
-并在腾讯位置服务控制台的 Key 设置里，把「授权应用」填成应用包名
-`com.global_707.drone_scanner`（每行一个，留空则不限制）。
-
-腾讯与高德的规则不同：**Key 只校验包名 / Bundle Identifier，不校验签名 SHA1**。
-所以换 keystore、重新签名都不需要改控制台，地图也不会失效；只有改了
-applicationId（包名）才需要回来改「授权应用」。
-
-未配置时 debug 包仍可构建（地图空白，构建时告警），release 包会被直接拒绝。
-
-### 发布签名
-
-仓库内不存放任何密钥文件。正式 keystore 放在仓库之外，四项凭据写在用户级
-`~/.gradle/gradle.properties`（或 CI 环境变量 `DRONE_RELEASE_*`）：
-
-```properties
-droneReleaseStoreFile=C:\\Users\\<用户名>\\.android\\keystores\\drone-scanner-release.jks
-droneReleaseStorePassword=<口令>
-droneReleaseKeyAlias=drone-scanner
-droneReleaseKeyPassword=<口令>
-```
-
-```bash
-./gradlew assembleRelease   # 输出 app-release.apk（正式证书签名）
-```
-
-缺任意一项时 `assembleDebug` 不受影响，而 `assembleRelease` / `bundleRelease`
-会在打包前失败并提示补齐配置，不会产出未签名或用 debug 证书签名的包。
-keystore 与口令请单独备份：丢失后无法再对已发布应用做覆盖升级，只能换包名重新上架。
-
 ## 开源许可
 
 本项目基于 [MIT License](LICENSE) 开源。
 
-## 支持项目
-
-如果喜欢我的项目，请给一个 ⭐ **[Star](https://github.com/707GLobal/drone_scanner_app/stargazers)**，感谢支持！
-
 ---
 
-**开发者：707GLobal** · © 2026 707GLobal，保留所有权利
+**开发者：707GLobal** · © 2026 707GLobal
