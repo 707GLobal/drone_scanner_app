@@ -85,6 +85,17 @@ Remote ID 广播（ASTM F3411 / ASD-STAN EN 4709-002），解包后在腾讯地�
 
 抓取工具与离线包的使用见 [`tools/uom_map_capture/README.md`](tools/uom_map_capture/README.md)。
 
+### UOM 抓取工作台（可选工具）
+
+仓库内 [`tools/uom_map_capture`](tools/uom_map_capture/README.md) 已改为本地四步工作台（独立子模块，不参与 APK 构建）：
+
+- 在子模块目录执行 `npm install && npm run build:web && npm start`；服务只绑定 `127.0.0.1`，交互式终端成功监听后自动打开默认浏览器。
+- 流程为 **登录 UOM → 框选范围 → 选择输出 → 抓取/生成/校验 → 完成**。默认产出 Drone Scanner 可导入的 `.zip`；MBTiles 与内部工作文件 `.uomcap` 不能直接导入当前 App。
+- 范围选择默认使用天地图矢量/影像（可在地图设置面板填写自己的 Key；无 Key 时可无底图框选），OSM 仅作显式可选回退。
+- 任务记录、root 检查点、取消/续传/重启后 `interrupted` 恢复、导出 worker/读回校验、默认关闭的诊断日志与脱敏诊断包均已实现；真实暂停仍属于 P2，未实现。
+- **仍未完成真实验收**：真实 UOM 账号登录与 WMS、天地图 Key 实际配额、真机 `PackStore.importZip` 导入与底图叠加对齐需人工验证。自动化测试、mock 与固定样例契约测试通过不等于真机通过。
+- 详细启动、日志、安全边界及已知限制见 [工具说明](tools/uom_map_capture/README.md) 与 [架构笔记](tools/uom_map_capture/docs/architecture.md)。
+
 ### 应用日志
 
 - 记录方式：**自动记录 / 手动记录 / 关闭**；手动模式可随时开始、终止并显示已记录时长。
@@ -138,7 +149,7 @@ Remote ID 广播（ASTM F3411 / ASD-STAN EN 4709-002），解包后在腾讯地�
 
 ```bash
 ./gradlew assembleDebug        # 构建 debug APK
-./gradlew testDebugUnitTest    # 运行单元测试（50 例：RID 解析、日志、瓦片数学、坐标反解、JSON、manifest 校验）
+./gradlew testDebugUnitTest    # 运行单元测试（51 例：RID 解析、日志、瓦片数学、坐标反解、JSON、manifest 校验、工具包契约）
 ./gradlew assembleRelease      # 构建 release APK（minify + shrinkResources）
 ```
 
@@ -151,6 +162,8 @@ python tools/make_sample_airspace_pack.py   # 产出 tools/sample-airspace-pack.
 ```
 
 抓取工具与离线包的使用说明见 [`tools/uom_map_capture/README.md`](tools/uom_map_capture/README.md)。
+
+其中 `app/src/test/resources/fixtures/uom-tool-demo.zip` 是 UOM 工具导出的固定样例，`UomToolPackContractTest` 用 App 的 `AirspaceManifest.parse` 检查 manifest、路径、zoom 与 256px PNG 契约；该 JVM 测试仍不替代真机 `PackStore.importZip` 验收。
 
 ### 腾讯地图 Key
 
