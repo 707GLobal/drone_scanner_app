@@ -124,15 +124,23 @@ class TencentAirspaceLayer(private val context: Context) {
                     .zIndex(TILE_Z_INDEX),
             )
         }.onFailure {
-            AppLogger.e("Airspace", "overlay_add_failed layer=${catalog.layerId} msg=${it.message}", it)
+            AppLogger.error(
+                "airspace", "airspace.overlay.add_failed", result = "failed", errorCode = "AIRSPACE_OVERLAY_ADD_FAILED",
+                data = mapOf("layer" to catalog.layerId, "detail" to it.message),
+            )
         }.getOrNull()
 
         if (overlay != null) {
             tileOverlays[catalog.layerId] = overlay
             appliedKeys[catalog.layerId] = key
-            AppLogger.i(
-                "Airspace",
-                "overlay_added layer=${catalog.layerId} pack=${catalog.packName} id=${catalog.packId} zooms=${catalog.zooms}",
+            AppLogger.info(
+                "airspace", "airspace.overlay.added", result = "completed",
+                data = mapOf(
+                    "layer" to catalog.layerId,
+                    "packName" to catalog.packName,
+                    "packId" to catalog.packId,
+                    "zooms" to catalog.zooms,
+                ),
             )
         }
     }
@@ -149,9 +157,9 @@ class TencentAirspaceLayer(private val context: Context) {
         val features = runCatching { source.features(WORLD) }.getOrDefault(emptyList())
         drawVectors(target, catalog, features)
         renderedVectorKeys[catalog.layerId] = key
-        AppLogger.i(
-            "Airspace",
-            "vector_drawn layer=${catalog.layerId} features=${features.size}",
+        AppLogger.info(
+            "airspace", "airspace.vector.drawn", result = "completed",
+            data = mapOf("layer" to catalog.layerId, "features" to features.size),
         )
     }
 

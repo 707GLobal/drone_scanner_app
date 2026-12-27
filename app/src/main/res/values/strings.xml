@@ -129,7 +129,8 @@
     <string name="search_settings">搜索设置</string>
     <string name="display_settings">显示设置</string>
     <string name="about_us">关于我们</string>
-    <string name="app_version">v1.1.6</string>
+    <!-- 版本号来自构建配置，避免安装包元数据与关于页文案再次不一致。 -->
+    <string name="app_version">v%1$s</string>
 
     <!-- 搜索设置（全部中文） -->
     <!-- 扫描模式：顶部滑块（手机直连 / 外置天线） -->
@@ -174,40 +175,88 @@
     <!-- 显示设置 -->
     <string name="keep_screen_on">阻止机器休眠</string>
 
-    <!-- 日志设置 -->
-    <string name="log_settings">日志设置</string>
-    <string name="log_mode_title">记录方式</string>
-    <string name="log_mode_auto">自动记录</string>
-    <string name="log_mode_manual">手动记录</string>
-    <string name="log_mode_off">关闭</string>
-    <string name="log_mode_auto_desc">App 启动即自动开始记录，进程存活期间持续写入；App 退出后停止并保存。若需退到后台仍持续记录，需要前台服务，本版本未实现。</string>
-    <string name="log_mode_manual_desc">由下方按钮控制开始与终止；离开本页面后仍会继续记录，直到点「终止记录」。</string>
-    <string name="log_mode_off_desc">不创建、不写入日志文件；已有日志文件保留，可在下方清理。</string>
-    <string name="log_manual_title">手动控制</string>
-    <string name="log_state_recording">记录中</string>
-    <string name="log_state_stopped">已停止</string>
-    <string name="log_btn_start">开始记录</string>
-    <string name="log_btn_stop">终止记录</string>
-    <string name="log_duration">已记录时长：%1$s</string>
+    <!-- 日志与诊断 -->
+    <string name="log_settings">日志与诊断</string>
+    <string name="log_record_title">记录原始日志</string>
+    <string name="log_record_off_desc">已关闭</string>
+    <string name="log_record_local_only">仅本机保存，不参与云备份 · 原始日志请勿直接分享</string>
+    <string name="log_record_on_desc">记录中 · 开启于 %1$s</string>
+    <string name="log_record_stopping">正在停止记录并保存…</string>
+    <string name="log_record_switching">正在切换记录开关…</string>
+    <string name="log_record_unhealthy">日志不可写，扫描不受影响</string>
+    <string name="log_record_storage">已用 %1$s / 上限 %2$s，共 %3$d 个文件</string>
     <string name="log_current_file">当前文件：%1$s</string>
-    <string name="log_current_file_none">当前文件：—</string>
-    <string name="log_location_title">保存位置</string>
-    <string name="log_location_current">当前路径：%1$s</string>
-    <string name="log_location_pick">选择存储位置</string>
-    <string name="log_location_reset">恢复默认位置</string>
-    <string name="log_default_path">默认路径：%1$s</string>
-    <string name="log_location_pick_failed">该目录不可写入，已保持原保存位置</string>
-    <string name="log_files_title">日志文件</string>
-    <string name="log_total_size">日志总大小：%1$s</string>
-    <string name="log_view">查看日志</string>
-    <string name="log_clear">清理日志</string>
-    <string name="log_clear_confirm_title">清理日志</string>
-    <string name="log_clear_confirm_message">将删除当前保存位置下由本应用生成的 %1$d 个日志文件（%2$s），此操作不可恢复。</string>
+    <string name="log_dropped">日志繁忙，已丢弃 %1$d 条</string>
+    <string name="diagnostic_section_title">脱敏诊断</string>
+    <string name="diagnostic_section_desc">用于反馈问题</string>
+    <string name="diagnostic_preview_action">预览</string>
+    <string name="diagnostic_title">诊断预览</string>
+    <string name="diagnostic_empty">没有可导出的事件</string>
+    <string name="diagnostic_summary">命中 %1$d 条，纳入 %2$d 条%3$s</string>
+    <string name="diagnostic_truncated_suffix">，仅保留最近事件</string>
+    <string name="diagnostic_skipped">已跳过 %1$d 行损坏数据</string>
+    <string name="diagnostic_safe_badge">脱敏副本</string>
+    <string name="diagnostic_raw_badge">未脱敏原始日志</string>
+    <string name="diagnostic_safe_notice">默认已隐藏位置、原始载荷和设备标识；仍含时间、机型等信息，请勿公开上传</string>
+    <string name="diagnostic_sample_title">脱敏预览 · 前 %1$d 条</string>
+    <string name="diagnostic_sample_title_raw">原始事件预览 · 前 %1$d 条</string>
+    <string name="diagnostic_raw_option_title">不脱敏处理</string>
+    <string name="diagnostic_raw_option_desc">导出完整原始日志，不做脱敏</string>
+    <string name="diagnostic_raw_option_warning">包含位置、设备标识和原始载荷，请勿公开分享</string>
+    <string name="diagnostic_copy">复制脱敏诊断</string>
+    <string name="diagnostic_export">导出脱敏诊断包</string>
+    <string name="diagnostic_export_raw">导出不脱敏日志包</string>
+    <string name="diagnostic_copy_done">脱敏诊断已复制到剪贴板</string>
+    <string name="diagnostic_copy_empty">没有可复制的脱敏事件</string>
+    <string name="diagnostic_export_done">诊断包已导出</string>
+    <string name="diagnostic_export_failed">导出失败，未写入诊断包</string>
+    <string name="diagnostic_preparing">正在准备诊断…</string>
+    <string name="log_events_title">本机事件</string>
+    <string name="log_events_show">展开本机事件</string>
+    <string name="log_events_hide">收起本机事件</string>
+    <string name="log_events_refresh">刷新</string>
+    <string name="log_events_empty">暂无事件</string>
+    <string name="log_events_loading">正在读取…</string>
+    <string name="log_events_note">仅本机可见，请勿直接分享</string>
+    <string name="log_events_limit">显示 %1$d / 命中 %2$d 条</string>
+    <string name="log_events_skipped">另有 %1$d 行损坏已跳过</string>
+    <string name="log_filter_level">级别</string>
+    <string name="log_filter_scope">模块</string>
+    <string name="log_filter_session">扫描会话</string>
+    <string name="log_filter_all">全部</string>
+    <string name="log_level_error">错误</string>
+    <string name="log_level_warn">警告</string>
+    <string name="log_level_info">信息</string>
+    <string name="log_level_debug">调试</string>
+    <string name="log_scope_scan">扫描</string>
+    <string name="log_scope_ble">蓝牙</string>
+    <string name="log_scope_wifi">Wi-Fi</string>
+    <string name="log_scope_rid">RID</string>
+    <string name="log_scope_airspace">空域</string>
+    <string name="log_scope_runtime">运行时</string>
+    <string name="log_scope_logging">日志</string>
+    <string name="log_scope_crash">崩溃</string>
+    <string name="log_session_format">会话 %1$s（%2$s）</string>
+    <string name="log_files_title">本机文件</string>
+    <string name="log_files_total">%1$d 个文件 · %2$s</string>
+    <string name="log_files_more">另有 %1$d 个文件</string>
+    <string name="log_file_active">写入中</string>
+    <string name="log_clear">清理本机日志</string>
+    <string name="log_clear_confirm_title">清理本机日志</string>
+    <string name="log_clear_confirm_message">将删除 %1$d 个新版日志文件（%2$s）。此操作不可恢复。</string>
     <string name="log_clear_confirm_ok">清理</string>
     <string name="log_clear_confirm_cancel">取消</string>
     <string name="log_clear_done">已清理 %1$d 个日志文件</string>
     <string name="log_clear_none">没有可清理的日志文件</string>
-    <string name="log_view_failed">未找到可打开日志文件夹的系统「文件」</string>
+    <string name="log_legacy_title">旧版日志</string>
+    <string name="log_legacy_summary">旧版日志 %1$d 个 · %2$s，不参与新版诊断</string>
+    <string name="log_legacy_view">查看旧版位置</string>
+    <string name="log_legacy_clear">清理旧版日志</string>
+    <string name="log_legacy_clear_title">清理旧版日志</string>
+    <string name="log_legacy_clear_message">将删除 %1$d 个旧版日志文件（%2$s）。此操作不可恢复；不会影响新版日志。</string>
+    <string name="log_legacy_clear_done">已清理 %1$d 个旧版日志文件</string>
+    <string name="log_legacy_clear_none">没有可清理的旧版日志</string>
+    <string name="log_legacy_open_failed">无法打开旧版日志位置</string>
 
     <!-- 关于我们 -->
     <string name="about_static_note">无人机 RID 检测应用</string>

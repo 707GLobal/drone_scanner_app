@@ -52,7 +52,8 @@ android {
         applicationId = "com.global_707.drone_scanner"
         minSdk = 26
         targetSdk = 36
-        versionCode = 5
+        // versionName 保持用户要求的 1.1.7；versionCode 递增让每次新构建能覆盖此前安装。
+        versionCode = 7
         versionName = "1.1.7"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

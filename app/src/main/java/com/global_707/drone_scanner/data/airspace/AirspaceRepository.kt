@@ -49,7 +49,10 @@ object AirspaceRepository {
             sources = emptyMap()
             tileCache.evictAll()
             AirspaceState.publish(emptyMap(), emptyList(), error.message)
-            AppLogger.e("Airspace", "refresh_failed msg=${error.message}", error)
+            AppLogger.error(
+                "airspace", "airspace.source.refresh_failed", result = "failed", errorCode = "AIRSPACE_REFRESH_FAILED",
+                data = mapOf("errorType" to error.javaClass.name, "detail" to error.message),
+            )
             return@withLock
         }
         tileCache.evictAll()
@@ -84,9 +87,13 @@ object AirspaceRepository {
             },
             errorMessage = null,
         )
-        AppLogger.i(
-            "Airspace",
-            "refresh_ok packs=${loaded.size} layers=${catalogs.keys} demo=${AppPrefs.demoMode}",
+        AppLogger.info(
+            "airspace", "airspace.source.refreshed", result = "ok",
+            data = mapOf(
+                "packCount" to loaded.size,
+                "layerCount" to catalogs.size,
+                "demo" to AppPrefs.demoMode,
+            ),
         )
     }
 
@@ -160,9 +167,9 @@ object AirspaceRepository {
     ): AirspaceCatalog {
         val manifest = pack.manifest
         if (manifest.crs != TileCrs.GCJ02) {
-            AppLogger.w(
-                "Airspace",
-                "pack_crs_not_gcj id=${pack.id} crs=${manifest.crs}（缩放时可能出现整体偏移）",
+            AppLogger.warn(
+                "airspace", "airspace.pack.crs_not_gcj", result = "warning", errorCode = "AIRSPACE_PACK_CRS_NOT_GCJ",
+                data = mapOf("packId" to pack.id, "crs" to manifest.crs.name),
             )
         }
         return AirspaceCatalog(

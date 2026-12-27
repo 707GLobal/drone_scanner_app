@@ -1,7 +1,14 @@
 package com.global_707.drone_scanner.ui.theme
 
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.Easing
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 
 /**
  * 全局动效 token（Material 规范收口）。
@@ -28,4 +35,26 @@ object AppMotion {
 
     /** Material 3 emphasized 曲线（近似 fast-out-slow-in） */
     val Easing: Easing = CubicBezierEasing(0.2f, 0f, 0f, 1f)
+
+    /**
+     * 全应用统一的 Shared Axis X 转场。
+     * 根路由和页内子页面（如日志 → 诊断预览）必须调用同一实现，不再各自写时长。
+     */
+    fun sharedAxisX(forward: Boolean, shiftPx: Int): ContentTransform {
+        val slide = tween<androidx.compose.ui.unit.IntOffset>(
+            durationMillis = NavSlideMs,
+            easing = Easing,
+        )
+        val incoming = slideInHorizontally(slide) { if (forward) shiftPx else -shiftPx } +
+            fadeIn(
+                tween(
+                    durationMillis = NavFadeInMs,
+                    delayMillis = NavFadeInDelayMs,
+                    easing = Easing,
+                ),
+            )
+        val outgoing = slideOutHorizontally(slide) { if (forward) -shiftPx else shiftPx } +
+            fadeOut(tween(durationMillis = NavFadeOutMs, easing = Easing))
+        return incoming togetherWith outgoing
+    }
 }

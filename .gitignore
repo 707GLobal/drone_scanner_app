@@ -11,9 +11,6 @@
 *.hprof
 local.properties
 
-# 开发文档
-/docs/
-
 # 签名密钥与口令
 *.jks
 *.keystore

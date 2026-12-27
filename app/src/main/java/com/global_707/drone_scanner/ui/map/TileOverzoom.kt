@@ -90,12 +90,18 @@ object TileOverzoom {
             rendered.put(key, bytes)
             return bytes
         } catch (e: OutOfMemoryError) {
-            AppLogger.w("Airspace", "overzoom_oom z=$z")
+            AppLogger.warn(
+                "airspace", "airspace.overzoom.oom", result = "failed", errorCode = "AIRSPACE_OVERZOOM_OOM",
+                data = mapOf("z" to z),
+            )
             rendered.evictAll()
             parents.evictAll()
             return null
         } catch (e: Exception) {
-            AppLogger.w("Airspace", "overzoom_failed z=$z msg=${e.message}")
+            AppLogger.warn(
+                "airspace", "airspace.overzoom.failed", result = "failed", errorCode = "AIRSPACE_OVERZOOM_FAILED",
+                data = mapOf("z" to z, "detail" to e.message),
+            )
             return null
         } finally {
             permits.release()

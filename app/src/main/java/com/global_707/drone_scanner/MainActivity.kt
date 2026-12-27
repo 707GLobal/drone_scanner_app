@@ -9,14 +9,6 @@ import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.FiniteAnimationSpec
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -34,11 +26,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import com.global_707.drone_scanner.data.AppLogger
-import com.global_707.drone_scanner.data.AppPrefs
 import com.global_707.drone_scanner.data.ScannerController
+import com.global_707.drone_scanner.data.AppPrefs
 import com.global_707.drone_scanner.data.airspace.AirspaceExternalImport
 import com.global_707.drone_scanner.data.airspace.AirspaceImportIntents
 import com.global_707.drone_scanner.ui.screens.AboutScreen
@@ -59,9 +49,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        AppPrefs.init(applicationContext)
-        // 日志模块：按用户设置决定是否自动开始记录（自动模式）
-        AppLogger.init(applicationContext, AppPrefs.logMode)
         enableEdgeToEdge()
         // 配置变化重建时 savedInstanceState 带已处理 key；如果仍是同一 URI 就跳过，
         // 但如果重建时带了新的分享 Intent（key 不同），仍然要导入。
@@ -188,28 +175,8 @@ private fun DroneScannerRoot() {
         targetState = currentEntry,
         contentKey = { it.route },
         transitionSpec = {
-            // Material Shared Axis X（Google 主流做法）：
-            // 两个页面各平移 30dp、共 300ms；旧页前 100ms 淡出，新页延迟 100ms 后用 200ms 淡入。
-            // 比整屏滑动柔和，也不会像纯 crossfade 那样"发闷"。
-            val shift = navShiftPx
-            val forward = navDirection > 0
-            val slide: FiniteAnimationSpec<IntOffset> = tween(
-                durationMillis = AppMotion.NavSlideMs,
-                easing = AppMotion.Easing,
-            )
-            val inFade = fadeIn(
-                tween(
-                    durationMillis = AppMotion.NavFadeInMs,
-                    delayMillis = AppMotion.NavFadeInDelayMs,
-                    easing = AppMotion.Easing,
-                ),
-            )
-            val outFade = fadeOut(tween(AppMotion.NavFadeOutMs))
-            (
-                slideInHorizontally(slide) { if (forward) shift else -shift } + inFade
-                ) togetherWith (
-                slideOutHorizontally(slide) { if (forward) -shift else shift } + outFade
-                )
+            // 与日志 → 诊断预览等页内子页面共用同一个转场实现。
+            AppMotion.sharedAxisX(forward = navDirection > 0, shiftPx = navShiftPx)
         },
         label = "route",
     ) { entry ->

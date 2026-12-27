@@ -54,6 +54,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.global_707.drone_scanner.BuildConfig
 import com.global_707.drone_scanner.R
 import com.global_707.drone_scanner.data.AppPrefs
 import com.global_707.drone_scanner.data.DeviceCapabilities
@@ -670,7 +671,7 @@ fun AboutScreen(onBack: () -> Unit) {
             Spacer(Modifier.height(24.dp))
             // 版本与署名信息：仅展示在关于我们页面底部
             Text(
-                text = stringResource(R.string.app_version),
+                text = stringResource(R.string.app_version, BuildConfig.VERSION_NAME),
                 style = DroneTypography.label,
                 color = colors.mutedForeground,
                 modifier = Modifier

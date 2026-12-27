@@ -1,6 +1,8 @@
 package com.global_707.drone_scanner
 
 import android.app.Application
+import com.global_707.drone_scanner.data.AppLogger
+import com.global_707.drone_scanner.data.AppPrefs
 import com.tencent.tencentmap.mapsdk.maps.TencentMapInitializer
 
 /**
@@ -15,5 +17,7 @@ class DroneScannerApp : Application() {
     override fun onCreate() {
         super.onCreate()
         TencentMapInitializer.setAgreePrivacy(true)
+        AppPrefs.init(applicationContext)
+        AppLogger.init(applicationContext)
     }
 }

@@ -14,6 +14,7 @@ import android.location.LocationManager
 import android.net.wifi.ScanResult as WifiScanResult
 import android.net.wifi.WifiManager
 import android.os.Build
+import android.os.SystemClock
 import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -103,6 +104,11 @@ object ScannerController {
     private var scanWindowStart = 0L
     private var scanWindowPackets = 0
     private var scanWindowRid = 0
+    private var scanStartedElapsed = 0L
+    private var payloadWindowStart = 0L
+    private var payloadSamples = 0
+    private var payloadDropped = 0
+    private val payloadFingerprints = HashSet<Int>()
 
     /** 单台设备的累积状态（合并 Basic ID / Location / Operator 分帧消息） */
     private class DetectedDevice(val key: String) {
@@ -154,15 +160,27 @@ object ScannerController {
     fun start(context: Context) {
         if (running) return
         running = true
+        scanStartedElapsed = SystemClock.elapsedRealtime()
+        scanWindowStart = 0L
+        scanWindowPackets = 0
+        scanWindowRid = 0
+        payloadWindowStart = 0L
+        payloadSamples = 0
+        payloadDropped = 0
+        payloadFingerprints.clear()
+        AppLogger.beginScanSession()
         refreshScheduled = false
         scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         refreshLocation(context)
         refreshSystemState(context)
-        AppLogger.i(
-            "Scan",
-            "start mode=${if (AppPrefs.scanMode == ScanMode.EXTERNAL) "external" else "internal"} " +
-                "bt=${AppPrefs.bluetoothScanEnabled} wifi=${AppPrefs.wifiScanEnabled} " +
-                "priority=${AppPrefs.scanPriority}",
+        AppLogger.info(
+            "scan", "scan.session.started", result = "started",
+            data = mapOf(
+                "mode" to if (AppPrefs.scanMode == ScanMode.EXTERNAL) "external" else "internal",
+                "bluetooth" to AppPrefs.bluetoothScanEnabled,
+                "wifi" to AppPrefs.wifiScanEnabled,
+                "priority" to AppPrefs.scanPriority,
+            ),
         )
         // 外置天线模式：射频扫描由板端完成，手机不启动本机蓝牙/Wi-Fi 扫描，
         // 只等待 [ingestExternal] 上报（未接入前列表为空，界面显示"等待外置设备"）
@@ -228,8 +246,17 @@ object ScannerController {
     }
 
     @SuppressLint("MissingPermission")
-    fun stop() {
-        if (running) AppLogger.i("Scan", "stop detected=${detected.size}")
+    fun stop(reason: String = "leave_home") {
+        if (running) {
+            flushBleWindow()
+            emitPayloadSummary()
+            AppLogger.info(
+                "scan", "scan.session.stopped", result = "stopped",
+                elapsedMs = SystemClock.elapsedRealtime() - scanStartedElapsed,
+                data = mapOf("reason" to reason, "detected" to detected.size),
+            )
+            AppLogger.endScanSession()
+        }
         running = false
         refreshScheduled = false
         try {
@@ -248,12 +275,22 @@ object ScannerController {
     /** 设置变化后重启扫描（仅在扫描运行中响应；未运行时不主动拉起——扫描只在首页运行） */
     fun restart(context: Context) {
         if (!running) return
-        stop()
+        stop("restart")
         start(context)
     }
 
     /** 权限被拒绝或扫描失败时使用 */
     fun markScanStopped() {
+        if (running) {
+            flushBleWindow()
+            emitPayloadSummary()
+            AppLogger.info(
+                "scan", "scan.session.stopped", result = "stopped",
+                elapsedMs = SystemClock.elapsedRealtime() - scanStartedElapsed,
+                data = mapOf("reason" to "permission_or_channel_failure", "detected" to detected.size),
+            )
+            AppLogger.endScanSession()
+        }
         running = false
         scanState = ScanState(isScanning = false, wifiScanning = false, bluetoothScanning = false)
     }
@@ -296,15 +333,29 @@ object ScannerController {
         scanWindowPackets++
         if (isRid) scanWindowRid++
         if (now - scanWindowStart >= SCAN_LOG_WINDOW_MS) {
-            AppLogger.i(
-                "Scan",
-                "window source=ble elapsedMs=${now - scanWindowStart} " +
-                    "packets=$scanWindowPackets ridHits=$scanWindowRid",
-            )
+            emitBleWindow(now)
             scanWindowStart = now
             scanWindowPackets = 0
             scanWindowRid = 0
         }
+    }
+
+    private fun emitBleWindow(now: Long) {
+        if (scanWindowStart == 0L || (scanWindowPackets == 0 && scanWindowRid == 0)) return
+        AppLogger.info(
+            "ble", "ble.window.summarized", result = "summarized",
+            elapsedMs = (now - scanWindowStart).coerceAtLeast(0),
+            data = mapOf("packets" to scanWindowPackets, "ridHits" to scanWindowRid),
+        )
+    }
+
+    /** 停止或重启前把不足 5 秒的最后一个 BLE 窗口也写出，不丢现场计数。 */
+    private fun flushBleWindow() {
+        val now = System.currentTimeMillis()
+        emitBleWindow(now)
+        scanWindowStart = 0L
+        scanWindowPackets = 0
+        scanWindowRid = 0
     }
 
     /**
@@ -314,8 +365,46 @@ object ScannerController {
      * 用途：核对尚未支持的协议字节布局（例如国标变体）——真机抓一次即可定型，不要靠猜测。
      * 与 RID 无关的普通广播不会走到这里，故不会刷屏。
      */
-    private fun logUnparsedPayload(origin: String, messageCounter: Int?, data: ByteArray) {
-        AppLogger.hex("Decode", "raw_unparsed origin=$origin counter=${messageCounter ?: "—"}", data)
+    private fun logUnparsedPayload(source: String, locator: String?, messageCounter: Int?, data: ByteArray) {
+        if (!AppLogger.isRecording) return
+        val now = SystemClock.elapsedRealtime()
+        if (payloadWindowStart == 0L || now - payloadWindowStart >= SCAN_LOG_WINDOW_MS) {
+            emitPayloadSummary()
+            payloadWindowStart = now
+            payloadFingerprints.clear()
+            payloadSamples = 0
+            payloadDropped = 0
+        }
+        // 只采样未解析载荷：同窗口去重，每窗口最多 20 个样本，超出只计数，避免噪声打满磁盘。
+        val fingerprint = data.contentHashCode()
+        if (!payloadFingerprints.add(fingerprint)) return
+        if (payloadSamples >= 20) {
+            payloadDropped++
+            return
+        }
+        payloadSamples++
+        val (hex, truncated) = AppLogger.boundedHex(data)
+        AppLogger.warn(
+            "rid", "rid.payload.unparsed", result = "unparsed", errorCode = "RID_PAYLOAD_UNPARSED",
+            data = mapOf(
+                "source" to source,
+                "locator" to locator,
+                "counter" to messageCounter,
+                "byteLength" to data.size,
+                "savedLength" to hex.split(' ').size.coerceAtMost(256),
+                "truncated" to truncated,
+                "rawHex" to hex,
+            ),
+        )
+    }
+
+    private fun emitPayloadSummary() {
+        if (payloadDropped <= 0) return
+        AppLogger.info(
+            "rid", "rid.payload.summarized", result = "summarized",
+            data = mapOf("samples" to payloadSamples, "samplesDropped" to payloadDropped),
+        )
+        payloadDropped = 0
     }
 
     // ---------- 蓝牙 ----------
@@ -325,6 +414,7 @@ object ScannerController {
         val manager = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
         val adapter = manager?.adapter
         if (adapter == null) {
+            AppLogger.warn("ble", "ble.channel.unavailable", result = "unavailable", errorCode = "BLE_UNAVAILABLE", data = mapOf("reason" to "adapter_missing"))
             // 设备不支持蓝牙
             scanState = scanState.copy(
                 bluetoothScanning = false,
@@ -333,6 +423,7 @@ object ScannerController {
             return
         }
         if (!adapter.isEnabled) {
+            AppLogger.info("ble", "ble.channel.unavailable", result = "disabled", errorCode = "BLE_DISABLED", data = mapOf("reason" to "disabled"))
             // 系统蓝牙未开启
             scanState = scanState.copy(
                 bluetoothScanning = false,
@@ -342,6 +433,7 @@ object ScannerController {
         }
         val scanner = adapter.bluetoothLeScanner
         if (scanner == null) {
+            AppLogger.warn("ble", "ble.channel.unavailable", result = "unavailable", errorCode = "BLE_SCANNER_UNAVAILABLE", data = mapOf("reason" to "scanner_missing"))
             scanState = scanState.copy(
                 bluetoothScanning = false,
                 bluetoothErrorCode = ScanState.BT_ERR_UNAVAILABLE,
@@ -372,7 +464,10 @@ object ScannerController {
             }
 
             override fun onScanFailed(errorCode: Int) {
-                AppLogger.e("Ble", "scan_fail errorCode=$errorCode")
+                AppLogger.error(
+                    "ble", "ble.scan.failed", result = "failed", errorCode = "BLE_SCAN_FAILED",
+                    data = mapOf("androidErrorCode" to errorCode),
+                )
                 scanState = scanState.copy(
                     bluetoothScanning = false,
                     bluetoothErrorCode = errorCode,
@@ -382,13 +477,20 @@ object ScannerController {
         try {
             // filters 传 null = 全量扫描，是否 RID 由解析器判定
             scanner.startScan(null, settings, scanCallback)
-            AppLogger.i(
-                "Ble",
-                "scan_start full_scan=true phy=ALL scanMode=${scanModeFor(AppPrefs.scanPriority)}",
+            AppLogger.info(
+                "ble", "ble.scan.started", result = "started",
+                data = mapOf(
+                    "fullScan" to true,
+                    "phy" to "ALL",
+                    "scanMode" to scanModeFor(AppPrefs.scanPriority),
+                ),
             )
             scanState = scanState.copy(bluetoothScanning = true, bluetoothErrorCode = null)
         } catch (e: Exception) {
-            AppLogger.e("Ble", "scan_start_failed msg=${e.message}")
+            AppLogger.error(
+                "ble", "ble.scan.start_failed", result = "failed", errorCode = "BLE_SCAN_START_FAILED",
+                data = mapOf("detail" to e.message),
+            )
             scanCallback = null
             scanState = scanState.copy(
                 bluetoothScanning = false,
@@ -409,7 +511,7 @@ object ScannerController {
         if (rid == null) {
             // 带 RID Service UUID 却一条消息都解不出来：打印原始字节，供核对协议布局
             BluetoothRidParser.rawServiceData(record).forEach { data ->
-                logUnparsedPayload("BLE", null, data)
+                logUnparsedPayload("ble", null, null, data)
             }
             return
         }
@@ -448,11 +550,21 @@ object ScannerController {
             }
         }
         if (isNew) {
-            AppLogger.i(
-                "Rid",
-                "drone_first source=$source key=$key rssi=${rssi ?: "—"} " +
-                    "serial=${message.serialNumber ?: "—"} idType=${message.idType ?: "—"} " +
-                    "lat=${message.latitude ?: "—"} lon=${message.longitude ?: "—"}",
+            if (AppLogger.isRecording) AppLogger.info(
+                "rid", "rid.device.first_seen", result = "first_seen",
+                data = mapOf(
+                    "source" to source,
+                    "deviceKey" to key,
+                    "serial" to message.serialNumber,
+                    "idType" to message.idType,
+                    "rssi" to rssi,
+                    "latitude" to message.latitude,
+                    "longitude" to message.longitude,
+                    "hasPosition" to (message.latitude != null && message.longitude != null),
+                    "operatorId" to message.operatorId,
+                    "operatorLatitude" to message.operatorLatitude,
+                    "operatorLongitude" to message.operatorLongitude,
+                ),
             )
         }
     }
@@ -492,7 +604,10 @@ object ScannerController {
         wifiManager = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
         if (wifiManager == null || wifiManager?.isWifiEnabled != true) {
             // Wi-Fi 不可用或未开启
-            AppLogger.w("Wifi", "channel_unavailable")
+            AppLogger.info(
+                "wifi", "wifi.channel.unavailable", result = "unavailable", errorCode = "WIFI_UNAVAILABLE",
+                data = mapOf("reason" to if (wifiManager == null) "manager_missing" else "disabled"),
+            )
             scanState = scanState.copy(
                 wifiScanning = false,
                 wifiErrorCode = ScanState.WIFI_ERR_UNAVAILABLE,
@@ -502,31 +617,41 @@ object ScannerController {
         wifiManager?.let {
             scanState = scanState.copy(wifiScanning = true, wifiErrorCode = null)
         }
-        AppLogger.i("Wifi", "scan_start intervalMs=$WIFI_SCAN_INTERVAL_MS readMs=$WIFI_RESULTS_READ_MS")
+        AppLogger.info(
+            "wifi", "wifi.scan.started", result = "started",
+            data = mapOf("intervalMs" to WIFI_SCAN_INTERVAL_MS, "readMs" to WIFI_RESULTS_READ_MS),
+        )
         wifiJob = scope?.launch {
             // 注意：RID over Wi-Fi 的主流承载是 Wi-Fi Aware (NAN) / Beacon 广播，本通道只能解析
             // 以 AP/Beacon 模式广播 RID 厂商 IE 的信标；NAN 广播不会出现在 WifiManager.scanResults 中。
             // Android 对 startScan 有系统级节流（后台约 20s+ 一次，13+ 更严），高频调用会被
             // 系统静默忽略并持续返回陈旧结果，故按节流间隔低频触发 + 周期性读取结果缓存。
             var lastScanAt = 0L
+            var windowStart = SystemClock.elapsedRealtime()
+            var scanRequests = 0
+            var rejected = 0
+            var scanErrors = 0
+            var readErrors = 0
             while (isActive) {
                 val now = System.currentTimeMillis()
                 if (now - lastScanAt >= WIFI_SCAN_INTERVAL_MS) {
                     lastScanAt = now
+                    scanRequests++
                     try {
                         @Suppress("DEPRECATION")
                         val accepted = wifiManager?.startScan()
                         if (accepted == false) {
-                            AppLogger.w("Wifi", "scan_reject（系统节流/权限），按间隔重试")
+                            rejected++
                         }
                     } catch (e: Exception) {
-                        AppLogger.w("Wifi", "scan_error msg=${e.message}")
+                        scanErrors++
                     }
                 }
                 delay(WIFI_RESULTS_READ_MS)
                 val results = try {
                     wifiManager?.scanResults ?: emptyList()
                 } catch (_: SecurityException) {
+                    readErrors++
                     emptyList()
                 }
                 var wifiRidHits = 0
@@ -534,7 +659,7 @@ object ScannerController {
                     val rid = ridPayloadOf(result) ?: return@forEach
                     val messages = BluetoothRidParser.parseMessages(rid.data)
                     if (messages.isEmpty()) {
-                        logUnparsedPayload("WiFi bssid=${result.BSSID}", rid.messageCounter, rid.data)
+                        logUnparsedPayload("wifi_beacon", result.BSSID, rid.messageCounter, rid.data)
                         return@forEach
                     }
                     wifiRidHits++
@@ -553,9 +678,24 @@ object ScannerController {
                         frequencyLabel = bandOf(result.frequency),
                     )
                 }
-                if (wifiRidHits > 0) {
-                    AppLogger.i("Wifi", "window beacons=$results.size ridHits=$wifiRidHits")
-                }
+                val readEnd = SystemClock.elapsedRealtime()
+                AppLogger.info(
+                    "wifi", "wifi.window.summarized", result = "summarized",
+                    elapsedMs = (readEnd - windowStart).coerceAtLeast(0),
+                    data = mapOf(
+                        "scanRequests" to scanRequests,
+                        "rejected" to rejected,
+                        "errors" to scanErrors,
+                        "readErrors" to readErrors,
+                        "beacons" to results.size,
+                        "ridHits" to wifiRidHits,
+                    ),
+                )
+                windowStart = readEnd
+                scanRequests = 0
+                rejected = 0
+                scanErrors = 0
+                readErrors = 0
                 refresh()
             }
         }

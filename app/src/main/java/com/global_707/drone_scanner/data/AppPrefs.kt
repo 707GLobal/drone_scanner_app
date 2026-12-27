@@ -25,18 +25,6 @@ object ScanMode {
 }
 
 /**
- * 日志记录方式：
- *  - [OFF]    关闭：不创建、不写入日志文件（已有文件保留，除非用户"清理日志"）
- *  - [AUTO]   开启 APP 自动记录：App 启动即开始记录，进程存活期间持续写入
- *  - [MANUAL] 手动开启记录：由用户在「日志设置」页开始 / 终止
- */
-object LogMode {
-    const val OFF = 0
-    const val AUTO = 1
-    const val MANUAL = 2
-}
-
-/**
  * 应用设置存储（SharedPreferences 持久化，Compose 响应式状态）。
  * 设置页修改后，地图主页 / 扫描器实时响应。
  */
@@ -48,9 +36,10 @@ object AppPrefs {
     var bluetoothScanEnabled by mutableStateOf(true)
     var scanMode by mutableIntStateOf(ScanMode.INTERNAL)
     var scanPriority by mutableIntStateOf(ScanPriority.HIGH)
-    /** 日志记录方式（见 [LogMode]） */
-    var logMode by mutableIntStateOf(LogMode.OFF)
-    /** 自定义日志目录（SAF 树 URI 字符串）；null 表示使用默认目录 */
+    /**
+     * 旧版日志的 SAF 目录，仅用于发现/清理历史文件。
+     * 新版日志只写应用私有目录，不再读取或写入此位置。
+     */
     var logTreeUri by mutableStateOf<String?>(null)
     var satelliteMap by mutableStateOf(false)
     var keepScreenOn by mutableStateOf(false)
@@ -69,7 +58,6 @@ object AppPrefs {
             bluetoothScanEnabled = prefs?.getBoolean("bt_scan", true) ?: true
             scanMode = prefs?.getInt("scan_mode", ScanMode.INTERNAL) ?: ScanMode.INTERNAL
             scanPriority = prefs?.getInt("scan_priority", ScanPriority.HIGH) ?: ScanPriority.HIGH
-            logMode = prefs?.getInt("log_mode", LogMode.OFF) ?: LogMode.OFF
             logTreeUri = prefs?.getString("log_tree_uri", null)
             satelliteMap = prefs?.getBoolean("satellite_map", false) ?: false
             keepScreenOn = prefs?.getBoolean("keep_screen_on", false) ?: false
@@ -98,11 +86,6 @@ object AppPrefs {
     fun saveScanPriority(value: Int) {
         scanPriority = value
         prefs?.edit()?.putInt("scan_priority", value)?.apply()
-    }
-
-    fun saveLogMode(value: Int) {
-        logMode = value
-        prefs?.edit()?.putInt("log_mode", value)?.apply()
     }
 
     fun saveLogTreeUri(value: String?) {

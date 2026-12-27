@@ -1,291 +1,581 @@
 package com.global_707.drone_scanner.data
 
 import android.content.Context
-import android.os.SystemClock
 import android.util.Log
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
+import com.global_707.drone_scanner.BuildConfig
+import com.global_707.drone_scanner.data.logging.ClearResult
+import com.global_707.drone_scanner.data.logging.LogFilter
+import com.global_707.drone_scanner.data.logging.LogJson
+import com.global_707.drone_scanner.data.logging.LogLevel
+import com.global_707.drone_scanner.data.logging.LogPolicy
+import com.global_707.drone_scanner.data.logging.LogPreferences
+import com.global_707.drone_scanner.data.logging.LogQueryResult
+import com.global_707.drone_scanner.data.logging.LogReader
+import com.global_707.drone_scanner.data.logging.LogStatus
+import com.global_707.drone_scanner.data.logging.PrivateLogStore
+import com.global_707.drone_scanner.data.logging.StorageSummary
+import java.io.File
+import java.util.Locale
+import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import java.util.Locale
+import kotlin.math.min
 
 /**
- * 应用日志器（单例）。
+ * 应用诊断日志的唯一门面。
  *
- * 设计要点：
- *  - **三种记录方式**（[LogMode]）：关闭 / App 自动记录 / 手动记录；切换时先停当前再应用新模式
- *  - **不阻塞主线程**：日志行进入有界队列，由 IO 协程批量写盘并 flush；队列满则丢弃并计数
- *  - **线程安全**：写盘与崩溃日志共用同一把锁
- *  - **轮转**：单文件超过 [LogFileStore.MAX_FILE_BYTES] 自动换新文件（带新 Header）
- *  - **崩溃捕获**：未捕获异常先同步写入堆栈，再交回系统默认处理
- *  - 同时镜像到 logcat（tag = [TAG]），保证 `adb logcat -s RidScanner` 习惯不变
- *
- * 三种模式共用同一套日志管线（与射频来源无关）：本机蓝牙 / 本机 Wi-Fi / 外置天线
- * 都通过 [i]/[w]/[e]/[d] 记录，来源写在消息里（`source=ble|wifi_beacon|external`）。
+ * 普通事件经有界邮箱交给唯一 IO writer，写失败/队列满不影响业务；只有未捕获异常绕过队列，
+ * 写独立崩溃文件。开关、事件规格、写入、读取、脱敏和诊断导出分层在 `data.logging`。
  */
 object AppLogger {
-
-    /** logcat 用 TAG，保持与既有诊断日志一致 */
     const val TAG = "RidScanner"
 
-    private const val QUEUE_CAPACITY = 512
+    private const val MAX_QUEUE_EVENTS = 512
+    private const val MAX_QUEUE_BYTES = 256 * 1024L
+    private const val BATCH_EVENTS = 128
+    private const val BATCH_BYTES = 64 * 1024L
+    private const val WRITE_INTERVAL_MS = 100L
     private const val MAX_HEX_BYTES = 256
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val queue = Channel<String>(QUEUE_CAPACITY)
-    private val writeLock = Any()
+    private val runId = "r-" + UUID.randomUUID().toString().replace("-", "").take(12)
+    private val runToken = runId.removePrefix("r-").take(8)
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val controlMutex = Mutex()
+    private val storeMutex = Mutex()
+    private val queueLock = Any()
+    private val queue = ArrayDeque<QueuedLine>()
 
     private var appContext: Context? = null
-    private var sink: LogSink? = null
-    private var currentFileName: String? = null
-    private var currentBytes: Long = 0
-    private var droppedCount = 0
-    private var writerJob: Job? = null
-    private var timerJob: Job? = null
+    private var initialized = false
     private var crashHandlerInstalled = false
-    private var startedAtMs = 0L
+    private var store: PrivateLogStore? = null
+    private var writerJob: Job? = null
 
-    /** 是否正在记录（驱动 UI 按钮状态） */
-    var isRecording by mutableStateOf(false)
-        private set
+    @Volatile
+    private var enabledIntent = false
 
-    /** 本次记录已持续时长（毫秒）；停止后保留最终值 */
-    var elapsedMs by mutableLongStateOf(0L)
-        private set
+    @Volatile
+    private var accepting = false
 
-    /** 当前日志文件大小（字节），驱动"总大小"显示刷新 */
-    var currentFileBytes by mutableLongStateOf(0L)
-        private set
+    @Volatile
+    private var activeScanId: String? = null
 
-    /** 累计已写入行数 */
-    var writtenLines by mutableIntStateOf(0)
-        private set
+    @Volatile
+    private var stopping = false
 
-    fun init(context: Context, mode: Int) {
-        appContext = context.applicationContext
-        if (mode == LogMode.AUTO) {
-            start(context, "auto")
-        } else if (mode == LogMode.MANUAL && isRecording) {
-            // 进程内重复初始化不需要重启
-        }
+    private var enabledAtMs: Long? = null
+    private var needsEnabledBoundary = false
+    private var enabledReason = "user"
+    private var disabledReason = "user"
+    private var runtimeContextWritten = false
+    private var queuedBytes = 0L
+    private var droppedEvents = 0L
+    private var droppedBytes = 0L
+
+    private val _state = MutableStateFlow(LogStatus())
+    val state: StateFlow<LogStatus> = _state.asStateFlow()
+
+    /** 给调用方做快速门控；真正的接收判定仍由 record 内部完成。 */
+    val isRecording: Boolean get() = accepting && _state.value.healthy
+
+    /** 由 Application 在 AppPrefs 初始化后调用一次；设置页不再负责生命周期。 */
+    fun init(context: Context) {
+        if (initialized) return
+        val app = context.applicationContext
+        appContext = app
+        initialized = true
+        val stored = LogPreferences.read(app)
         installCrashHandler()
-    }
-
-    /**
-     * 切换记录方式：若正在记录，先停止并保存当前文件，再按新模式决定是否开始。
-     */
-    fun applyMode(context: Context, mode: Int) {
-        if (isRecording) stop("mode_change")
-        when (mode) {
-            LogMode.AUTO -> start(context, "auto")
-            LogMode.MANUAL -> Unit // 手动模式等用户点"开始记录"
-            else -> Unit
+        if (!stored.enabled) {
+            _state.value = LogStatus(enabled = false, healthy = true)
+            return
+        }
+        enabledIntent = true
+        accepting = true
+        enabledAtMs = stored.enabledAtMs
+        needsEnabledBoundary = true
+        enabledReason = "restore"
+        _state.value = LogStatus(
+            enabled = true,
+            healthy = true,
+            enabledAtMs = stored.enabledAtMs,
+        )
+        ioScope.launch {
+            controlMutex.withLock {
+                if (enabledIntent && writerJob?.isActive != true) startWriterLocked()
+            }
         }
     }
 
-    fun startManual(context: Context) {
-        if (AppPrefs.logMode != LogMode.MANUAL) AppPrefs.saveLogMode(LogMode.MANUAL)
-        start(context, "manual")
-    }
-
-    fun stopManual() {
-        stop("manual_stop")
-    }
-
     /**
-     * 清理全部日志文件（「日志设置」页调用），返回删除个数；全程在 IO 线程。
-     *
-     * 若此刻正在记录：Linux 上删除被打开的文件只是 unlink（inode 仍在被写入），
-     * 会出现"记录还在继续、目录里却看不到文件"，所以删完立刻[rotate]出一个新文件。
+     * 单一总开关。禁用时先持久化关闭意图，再原子拒绝新事件；writer 在后台收完已接受事件、
+     * 写结束标记并关闭，调用线程从不等待磁盘。
      */
-    suspend fun clearLogs(context: Context): Int = withContext(Dispatchers.IO) {
-        val deleted = LogFileStore.clear(context)
-        if (isRecording) synchronized(writeLock) { rotate() }
-        deleted
+    fun setEnabled(context: Context, enabled: Boolean) {
+        if (!initialized) init(context)
+        if (_state.value.busy) return
+        _state.update { it.copy(busy = true) }
+        val app = context.applicationContext
+        ioScope.launch {
+            controlMutex.withLock {
+                if (enabled) enableLocked(app) else disableLocked(app)
+            }
+        }
     }
 
-    // ---------------- 开始 / 停止 ----------------
+    private fun enableLocked(context: Context) {
+        if (enabledIntent) {
+            _state.update { it.copy(busy = false) }
+            return
+        }
+        val now = System.currentTimeMillis()
+        if (!LogPreferences.setEnabled(context, true, now)) {
+            _state.update { it.copy(busy = false, lastErrorCode = "LOG_PREF_FAILED") }
+            return
+        }
+        enabledIntent = true
+        enabledAtMs = now
+        accepting = true
+        stopping = false
+        needsEnabledBoundary = true
+        enabledReason = "user"
+        if (store == null) {
+            store = PrivateLogStore(logDir(context), runToken)
+        }
+        _state.update {
+            it.copy(
+                enabled = true,
+                healthy = true,
+                busy = false,
+                flushing = false,
+                enabledAtMs = now,
+                lastErrorCode = null,
+            )
+        }
+        startWriterLocked()
+    }
 
-    private fun start(context: Context, reason: String) {
-        if (isRecording) return
-        appContext = context.applicationContext
-        startedAtMs = System.currentTimeMillis()
-        try {
-            val opened = LogFileStore.openNew(context, startedAtMs) ?: run {
-                Log.w(TAG, "日志文件创建失败（记录未开始）")
+    private suspend fun disableLocked(context: Context) {
+        if (!enabledIntent && !accepting) {
+            _state.update { it.copy(busy = false, enabled = false, flushing = false) }
+            return
+        }
+        val now = System.currentTimeMillis()
+        if (!LogPreferences.setEnabled(context, false, now)) {
+            _state.update { it.copy(busy = false, lastErrorCode = "LOG_PREF_FAILED") }
+            return
+        }
+        enabledIntent = false
+        accepting = false
+        disabledReason = "user"
+        stopping = true
+        _state.update {
+            it.copy(
+                enabled = false,
+                flushing = true,
+                enabledAtMs = null,
+            )
+        }
+        writerJob?.join()
+        writerJob = null
+        stopping = false
+        val summary = store?.summary() ?: StorageSummary()
+        _state.update {
+            it.copy(
+                enabled = false,
+                healthy = true,
+                busy = false,
+                flushing = false,
+                enabledAtMs = null,
+                currentFileName = summary.currentFile,
+                totalBytes = summary.totalBytes,
+                fileCount = summary.fileCount,
+                droppedEvents = 0,
+                droppedBytes = 0,
+                lastErrorCode = null,
+            )
+        }
+    }
+
+    private fun startWriterLocked() {
+        if (writerJob?.isActive == true) return
+        writerJob = ioScope.launch { runWriter() }
+    }
+
+    private data class QueuedLine(val line: String, val bytes: Int)
+
+    // ---------------- 结构化记录入口 ----------------
+
+    fun debug(
+        scope: String,
+        event: String,
+        result: String? = null,
+        errorCode: String? = null,
+        elapsedMs: Long? = null,
+        data: Map<String, Any?> = emptyMap(),
+    ) = record(LogLevel.DEBUG, scope, event, result, errorCode, elapsedMs, data)
+
+    fun info(
+        scope: String,
+        event: String,
+        result: String? = null,
+        errorCode: String? = null,
+        elapsedMs: Long? = null,
+        data: Map<String, Any?> = emptyMap(),
+    ) = record(LogLevel.INFO, scope, event, result, errorCode, elapsedMs, data)
+
+    fun warn(
+        scope: String,
+        event: String,
+        result: String? = null,
+        errorCode: String? = null,
+        elapsedMs: Long? = null,
+        data: Map<String, Any?> = emptyMap(),
+    ) = record(LogLevel.WARN, scope, event, result, errorCode, elapsedMs, data)
+
+    fun error(
+        scope: String,
+        event: String,
+        result: String? = null,
+        errorCode: String? = null,
+        elapsedMs: Long? = null,
+        data: Map<String, Any?> = emptyMap(),
+    ) = record(LogLevel.ERROR, scope, event, result, errorCode, elapsedMs, data)
+
+    fun record(
+        level: LogLevel,
+        scope: String,
+        event: String,
+        result: String? = null,
+        errorCode: String? = null,
+        elapsedMs: Long? = null,
+        data: Map<String, Any?> = emptyMap(),
+    ) {
+        if (!accepting) return
+        val line = prepareLine(
+            level = level,
+            scope = scope,
+            event = event,
+            nowMs = System.currentTimeMillis(),
+            scanId = activeScanId,
+            result = result,
+            errorCode = errorCode,
+            elapsedMs = elapsedMs,
+            data = data,
+        ) ?: return
+        val bytes = line.toByteArray(Charsets.UTF_8).size
+        if (BuildConfig.DEBUG && accepting) {
+            Log.println(level.toAndroidPriority(), TAG, line.trimEnd())
+        }
+        synchronized(queueLock) {
+            if (!accepting) return
+            if (queue.size >= MAX_QUEUE_EVENTS || queuedBytes + bytes > MAX_QUEUE_BYTES) {
+                droppedEvents++
+                droppedBytes += bytes
                 return
             }
-            synchronized(writeLock) {
-                sink = opened.sink
-                currentFileName = opened.name
-                currentBytes = 0
-                droppedCount = 0
-                writtenLines = 0
-                currentFileBytes = 0
-                opened.sink.write(LogDeviceInfo.build(context, startedAtMs))
-                opened.sink.flush()
-            }
-        } catch (e: Exception) {
-            Log.w(TAG, "日志启动异常: ${e.message}")
-            return
-        }
-        isRecording = true
-        elapsedMs = 0L
-        ensureWriter()
-        startTimer()
-        i("Log", "start reason=$reason file=${currentFileName ?: "—"} mode=${modeName(AppPrefs.logMode)}")
-    }
-
-    private fun stop(reason: String) {
-        if (!isRecording) return
-        // 先把收尾行入队（此时 isRecording 仍为 true）
-        i("Log", "stop reason=$reason elapsed=${formatDuration(elapsedMs)} lines=$writtenLines")
-        isRecording = false
-        timerJob?.cancel()
-        timerJob = null
-        val previousWriter = writerJob
-        writerJob = null
-        // 收尾放到 IO 线程：先把剩余行写完再关闭文件，避免任何主线程等待
-        scope.launch {
-            previousWriter?.cancel()
-            repeat(3) {
-                drainQueue()
-                delay(50)
-            }
-            drainQueue()
-            synchronized(writeLock) {
-                sink?.close()
-                sink = null
-            }
-        }
-        currentFileName = null
-    }
-
-    // ---------------- 写入 ----------------
-
-    fun d(tag: String, message: String) = logLine('D', tag, message, null)
-
-    fun i(tag: String, message: String) = logLine('I', tag, message, null)
-
-    fun w(tag: String, message: String) = logLine('W', tag, message, null)
-
-    fun e(tag: String, message: String, tr: Throwable? = null) = logLine('E', tag, message, tr)
-
-    /** 解析失败等场景：把原始字节以 hex 记入日志（长度上限 [MAX_HEX_BYTES]） */
-    fun hex(tag: String, message: String, data: ByteArray) {
-        val shown = if (data.size > MAX_HEX_BYTES) data.copyOf(MAX_HEX_BYTES) else data
-        val suffix = if (data.size > MAX_HEX_BYTES) "…(截断)" else ""
-        logLine('W', tag, "$message len=${data.size} hex=${toHex(shown)}$suffix", null)
-    }
-
-    private fun logLine(level: Char, tag: String, message: String, tr: Throwable?) {
-        // logcat 镜像始终输出，保持既有 adb 诊断习惯不受记录方式影响
-        when (level) {
-            'E' -> Log.e(TAG, "[$tag] $message", tr)
-            'W' -> Log.w(TAG, "[$tag] $message", tr)
-            'D' -> Log.d(TAG, "[$tag] $message", tr)
-            else -> Log.i(TAG, "[$tag] $message", tr)
-        }
-        // 第一道门控：未在记录文件时到此为止——不格式化、不分配、不入队
-        if (!isRecording) return
-        val line = formatLine(System.currentTimeMillis(), level, tag, message, tr)
-        if (queue.trySend(line).isFailure) {
-            droppedCount++
+            queue.addLast(QueuedLine(line, bytes))
+            queuedBytes += bytes
         }
     }
 
-    private fun ensureWriter() {
-        if (writerJob?.isActive == true) return
-        writerJob = scope.launch {
-            while (isActive) {
-                drainQueue()
-                delay(120)
-            }
+    fun beginScanSession(): String {
+        val id = "s-" + UUID.randomUUID().toString().replace("-", "").take(12)
+        activeScanId = id
+        return id
+    }
+
+    fun endScanSession() {
+        activeScanId = null
+    }
+
+    private fun LogLevel.toAndroidPriority(): Int = when (this) {
+        LogLevel.DEBUG -> Log.DEBUG
+        LogLevel.INFO -> Log.INFO
+        LogLevel.WARN -> Log.WARN
+        LogLevel.ERROR -> Log.ERROR
+    }
+
+    private fun prepareLine(
+        level: LogLevel,
+        scope: String,
+        event: String,
+        nowMs: Long,
+        scanId: String?,
+        result: String? = null,
+        errorCode: String? = null,
+        elapsedMs: Long? = null,
+        data: Map<String, Any?> = emptyMap(),
+    ): String? {
+        val eventValue = LogPolicy.prepare(
+            level = level,
+            scope = scope,
+            event = event,
+            runId = runId,
+            scanId = scanId,
+            nowMs = nowMs,
+            result = result,
+            errorCode = errorCode,
+            elapsedMs = elapsedMs,
+            data = data,
+        ) ?: return null
+        val line = LogJson.encodeEvent(eventValue)
+        return if (line.toByteArray(Charsets.UTF_8).size <= PrivateLogStore.MAX_LINE_BYTES) {
+            line
+        } else {
+            // 极端多字段组合仍超限时保留身份和错误码，不带 data；始终整行落盘。
+            LogJson.encodeEvent(eventValue.copy(data = mapOf("truncated" to true)))
         }
     }
 
-    /** 把队列中已排队的行写出并 flush；返回本次写出的行数。由 IO 协程或停止流程调用 */
-    private fun drainQueue(): Int {
-        val batch = ArrayList<String>(16)
+    // ---------------- writer / 文件治理 ----------------
+
+    private suspend fun runWriter() {
         while (true) {
-            val line = queue.tryReceive().getOrNull() ?: break
-            batch.add(line)
-            if (batch.size >= 128) break
-        }
-        if (batch.isEmpty()) return 0
-        synchronized(writeLock) {
-            val target = sink ?: return 0
+            var exit = false
+            var didWork = false
             try {
-                batch.forEach { target.write(it); target.write("\n") }
-                if (droppedCount > 0) {
-                    target.write(formatLine(System.currentTimeMillis(), 'W', "Log", "dropped=$droppedCount（队列满，已丢弃）", null))
-                    target.write("\n")
-                    droppedCount = 0
+                val result = storeMutex.withLock { writeCycle() }
+                didWork = result.first
+                exit = result.second
+            } catch (t: Throwable) {
+                handleWriteFailure(t)
+                if (!accepting) {
+                    runCatching { store?.close(sync = false) }
+                    exit = true
+                } else {
+                    // 目录不可写/磁盘满时不跟在高频事件后面反复打盘。
+                    delay(2_000L)
                 }
-                target.flush()
-                currentBytes += batch.sumOf { it.length + 1 }
-                writtenLines += batch.size
-                currentFileBytes = currentBytes
-            } catch (e: Exception) {
-                Log.w(TAG, "写日志失败: ${e.message}")
-                return 0
             }
-            if (currentBytes >= LogFileStore.MAX_FILE_BYTES) {
-                rotate()
-            }
+            if (exit) break
+            if (!didWork) delay(WRITE_INTERVAL_MS)
         }
-        return batch.size
     }
 
-    /** 轮转：关闭当前文件，创建新文件并写 Header */
-    private fun rotate() {
-        val context = appContext ?: return
-        val old = sink ?: return
-        try {
-            old.write("\n=== LOG ROTATED（继续写入新文件）===\n")
-            old.flush()
-            old.close()
-        } catch (_: Exception) {
+    /** 返回 (是否做了工作, writer 是否应退出)；只由 writer 调用，普通句柄全部在此串行。 */
+    private fun writeCycle(): Pair<Boolean, Boolean> {
+        val s = store
+        var didWork = false
+        if (!accepting) {
+            if (!queueIsEmpty()) {
+                val batch = takeBatch()
+                if (batch.isNotEmpty()) {
+                    try {
+                        for (item in batch) s?.appendEncoded(item.line)
+                        s?.flush()
+                    } catch (t: Throwable) {
+                        addDropped(batch.sumOf { it.bytes.toLong() }, batch.size.toLong())
+                        throw t
+                    }
+                    didWork = true
+                }
+            }
+            if (!queueIsEmpty()) return didWork to false
+            if (stopping && s != null) {
+                try {
+                    appendDroppedSummary(s)
+                    val now = System.currentTimeMillis()
+                    val line = prepareLine(
+                        LogLevel.INFO, "logging", "logging.disabled", now, null,
+                        result = "stopped", data = mapOf("reason" to disabledReason),
+                    )
+                    if (line != null) s.appendEncoded(line)
+                    s.flush()
+                    s.close(sync = true)
+                    didWork = true
+                } catch (t: Throwable) {
+                    handleWriteFailure(t)
+                }
+            }
+            return didWork to true
         }
-        sink = null
-        val opened = LogFileStore.openNew(context, System.currentTimeMillis())
-        if (opened == null) {
-            Log.w(TAG, "轮转失败，日志记录停止")
-            isRecording = false
+
+        if (s == null) return false to false
+        if (!runtimeContextWritten) {
+            val context = appContext ?: return false to false
+            val line = prepareLine(
+                LogLevel.INFO, "runtime", "runtime.context", System.currentTimeMillis(), null,
+                result = "ok", data = LogDeviceInfo.snapshot(context),
+            ) ?: return false to false
+            s.appendEncoded(line)
+            runtimeContextWritten = true
+            didWork = true
+        }
+        if (needsEnabledBoundary) {
+            val line = prepareLine(
+                LogLevel.INFO, "logging", "logging.enabled", System.currentTimeMillis(), null,
+                result = "started", data = mapOf("reason" to enabledReason),
+            ) ?: return didWork to false
+            s.appendEncoded(line)
+            s.flush()
+            needsEnabledBoundary = false
+            didWork = true
+        }
+        val batch = takeBatch()
+        if (batch.isNotEmpty()) {
+            try {
+                for (item in batch) s.appendEncoded(item.line)
+                s.flush()
+            } catch (t: Throwable) {
+                addDropped(batch.sumOf { it.bytes.toLong() }, batch.size.toLong())
+                throw t
+            }
+            didWork = true
+        }
+        appendDroppedSummary(s)
+        if (didWork) {
+            val summary = s.summary()
+            _state.update {
+                it.copy(
+                    healthy = true,
+                    lastErrorCode = null,
+                    currentFileName = summary.currentFile,
+                    totalBytes = summary.totalBytes,
+                    fileCount = summary.fileCount,
+                    droppedEvents = droppedCountSnapshot(),
+                    droppedBytes = droppedBytesSnapshot(),
+                )
+            }
+        }
+        return didWork to false
+    }
+
+    private fun appendDroppedSummary(s: PrivateLogStore) {
+        val (events, bytes) = takeDropped()
+        if (events <= 0) return
+        val line = prepareLine(
+            LogLevel.WARN, "logging", "logging.dropped", System.currentTimeMillis(), null,
+            result = "dropped", errorCode = "LOG_QUEUE_FULL",
+            data = mapOf("events" to events, "bytes" to bytes),
+        )
+        if (line == null) {
+            addDropped(bytes, events)
             return
         }
-        sink = opened.sink
-        currentFileName = opened.name
-        currentBytes = 0
-        currentFileBytes = 0
-        opened.sink.write(LogDeviceInfo.build(context, startedAtMs))
-        opened.sink.flush()
-    }
-
-    // ---------------- 计时 ----------------
-
-    private fun startTimer() {
-        timerJob?.cancel()
-        timerJob = scope.launch {
-            val t0 = SystemClock.elapsedRealtime()
-            while (isActive) {
-                elapsedMs = SystemClock.elapsedRealtime() - t0
-                delay(1000)
-            }
+        try {
+            s.appendEncoded(line)
+            s.flush()
+        } catch (t: Throwable) {
+            addDropped(bytes, events)
+            throw t
         }
     }
 
-    // ---------------- 崩溃捕获 ----------------
+    private fun handleWriteFailure(@Suppress("UNUSED_PARAMETER") error: Throwable) {
+        runCatching { store?.close(sync = false) }
+        _state.update {
+            it.copy(
+                healthy = false,
+                lastErrorCode = "LOG_WRITE_FAILED",
+                currentFileName = null,
+                droppedEvents = droppedCountSnapshot(),
+                droppedBytes = droppedBytesSnapshot(),
+            )
+        }
+    }
+
+    private fun queueIsEmpty(): Boolean = synchronized(queueLock) { queue.isEmpty() }
+
+    private fun takeBatch(): List<QueuedLine> = synchronized(queueLock) {
+        if (queue.isEmpty()) return emptyList()
+        val out = ArrayList<QueuedLine>(min(BATCH_EVENTS, queue.size))
+        var bytes = 0L
+        while (queue.isNotEmpty() && out.size < BATCH_EVENTS) {
+            val next = queue.first()
+            if (out.isNotEmpty() && bytes + next.bytes > BATCH_BYTES) break
+            queue.removeFirst()
+            out.add(next)
+            queuedBytes = (queuedBytes - next.bytes).coerceAtLeast(0)
+            bytes += next.bytes
+        }
+        out
+    }
+
+    private fun addDropped(bytes: Long, events: Long) = synchronized(queueLock) {
+        droppedBytes += bytes
+        droppedEvents += events
+    }
+
+    private fun takeDropped(): Pair<Long, Long> = synchronized(queueLock) {
+        val result = droppedEvents to droppedBytes
+        droppedEvents = 0
+        droppedBytes = 0
+        result
+    }
+
+    private fun droppedCountSnapshot(): Long = synchronized(queueLock) { droppedEvents }
+
+    private fun droppedBytesSnapshot(): Long = synchronized(queueLock) { droppedBytes }
+
+    // ---------------- 读取 / 清理 ----------------
+
+    suspend fun queryLogs(filter: LogFilter = LogFilter(), limit: Int = 500): LogQueryResult =
+        withContext(Dispatchers.IO) {
+            storeMutex.withLock {
+                val context = appContext
+                if (context == null) return@withLock LogQueryResult(emptyList(), 0, false, 0)
+                val (events, skipped) = PrivateLogStore.readDirectory(logDir(context))
+                LogReader.query(events, filter, limit, skipped)
+            }
+        }
+
+    suspend fun storageSummary(): StorageSummary = withContext(Dispatchers.IO) {
+        storeMutex.withLock {
+            val context = appContext ?: return@withLock StorageSummary()
+            store?.summary() ?: PrivateLogStore(logDir(context), runToken).summary()
+        }
+    }
+
+    suspend fun clearLogs(): ClearResult = withContext(Dispatchers.IO) {
+        storeMutex.withLock {
+            val context = appContext ?: return@withLock ClearResult(0)
+            val s = store ?: PrivateLogStore(logDir(context), runToken).also { store = it }
+            val removed = s.clear()
+            if (enabledIntent && accepting) {
+                val now = System.currentTimeMillis()
+                val line = prepareLine(
+                    LogLevel.INFO, "logging", "logging.cleared", now, null,
+                    result = "cleared", data = mapOf("removed" to removed),
+                )
+                if (line != null) {
+                    try {
+                        s.appendEncoded(line)
+                        s.flush()
+                    } catch (t: Throwable) {
+                        handleWriteFailure(t)
+                    }
+                }
+            }
+            val summary = s.summary()
+            _state.update {
+                it.copy(
+                    totalBytes = summary.totalBytes,
+                    fileCount = summary.fileCount,
+                    currentFileName = summary.currentFile,
+                    droppedEvents = droppedCountSnapshot(),
+                    droppedBytes = droppedBytesSnapshot(),
+                )
+            }
+            ClearResult(removedNewFiles = removed)
+        }
+    }
+
+    private fun logDir(context: Context): File =
+        File(context.noBackupFilesDir, "diagnostics/logs")
+
+    // ---------------- 崩溃紧急路径 ----------------
 
     private fun installCrashHandler() {
         if (crashHandlerInstalled) return
@@ -293,47 +583,36 @@ object AppLogger {
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
             try {
-                // 同步直写：进程即将终止，不能走异步队列
-                val line = formatLine(
-                    System.currentTimeMillis(),
-                    'E',
-                    "Crash",
-                    "未捕获异常 thread=${thread.name}",
-                    throwable,
-                )
-                synchronized(writeLock) {
-                    sink?.let {
-                        it.write(line)
-                        it.write("\n")
-                        it.flush()
+                if (accepting && enabledIntent) {
+                    val context = appContext
+                    if (context != null) {
+                        val now = System.currentTimeMillis()
+                        val line = prepareLine(
+                            LogLevel.ERROR, "crash", "crash.uncaught", now, null,
+                            result = "failed", errorCode = "UNCAUGHT_EXCEPTION",
+                            data = mapOf(
+                                "thread" to thread.name,
+                                "errorType" to throwable.javaClass.name,
+                                "stack" to throwable.stackTraceToString(),
+                                "detail" to throwable.message,
+                            ),
+                        )
+                        if (line != null) {
+                            PrivateLogStore(logDir(context), runToken).appendCrashLine(line)
+                        }
                     }
                 }
             } catch (_: Throwable) {
             }
-            previous?.uncaughtException(thread, throwable)
+            try {
+                previous?.uncaughtException(thread, throwable)
+            } catch (_: Throwable) {
+            }
         }
     }
 
-    // ---------------- 查询 / 纯函数 ----------------
+    // ---------------- 纯工具 ----------------
 
-    fun currentFileName(): String? = currentFileName
-
-    /** 日志行：`时间戳 级别/TAG: 消息`；异常附完整堆栈 */
-    fun formatLine(tsMs: Long, level: Char, tag: String, message: String, tr: Throwable?): String {
-        val head = "${LogDeviceInfo.formatTime(tsMs)} $level/$tag: $message"
-        if (tr == null) return head
-        val sw = java.io.StringWriter()
-        tr.printStackTrace(java.io.PrintWriter(sw))
-        return head + "\n" + sw.toString().trimEnd()
-    }
-
-    /** 时长格式化 `HH:mm:ss`（纯函数，便于单测） */
-    fun formatDuration(ms: Long): String {
-        val total = if (ms < 0) 0 else ms / 1000
-        return String.format(Locale.US, "%02d:%02d:%02d", total / 3600, (total % 3600) / 60, total % 60)
-    }
-
-    /** 体积格式化，例如 `12.4 MB`（纯函数，便于单测） */
     fun formatSize(bytes: Long): String {
         if (bytes < 0) return "—"
         if (bytes < 1024) return "$bytes B"
@@ -344,18 +623,17 @@ object AppLogger {
         return String.format(Locale.US, "%.2f GB", mb / 1024.0)
     }
 
-    /** 字节数组转十六进制（大写、空格分隔） */
-    fun toHex(data: ByteArray): String {
-        val sb = StringBuilder(data.size * 3)
-        for (b in data) {
-            sb.append("%02X ".format(b.toInt() and 0xFF))
-        }
-        return sb.toString().trimEnd()
+    fun formatDuration(ms: Long): String {
+        val total = if (ms < 0) 0 else ms / 1000
+        return String.format(Locale.US, "%02d:%02d:%02d", total / 3600, (total % 3600) / 60, total % 60)
     }
 
-    private fun modeName(mode: Int): String = when (mode) {
-        LogMode.AUTO -> "auto"
-        LogMode.MANUAL -> "manual"
-        else -> "off"
+    /** 未解析载荷诊断：最多 256 字节，hex 大写、空格分隔。 */
+    fun boundedHex(data: ByteArray): Pair<String, Boolean> {
+        val saved = min(data.size, MAX_HEX_BYTES)
+        val shown = if (saved == data.size) data else data.copyOf(saved)
+        val sb = StringBuilder(saved * 3)
+        for (byte in shown) sb.append("%02X ".format(byte.toInt() and 0xFF))
+        return sb.toString().trimEnd() to (saved < data.size)
     }
 }

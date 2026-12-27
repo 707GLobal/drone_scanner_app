@@ -65,7 +65,7 @@ object PackStore {
             if (child.name == PACKS_DIR) return@forEach
             if (child.renameTo(File(dest, child.name))) moved++
         }
-        AppLogger.i("Airspace", "legacy_pack_migrated dir=${dest.name} entries=$moved")
+        AppLogger.info("airspace", "airspace.pack.legacy_migrated", result = "completed", data = mapOf("entries" to moved))
     }
 
     /** 列出全部有效数据包（损坏的包只记日志并跳过）。须在 IO 线程调用。 */
@@ -75,13 +75,19 @@ object PackStore {
         return dirs.mapNotNull { dir ->
             val manifestFile = File(dir, MANIFEST)
             if (!manifestFile.isFile) {
-                AppLogger.w("Airspace", "pack_skipped id=${dir.name} reason=no_manifest")
+                AppLogger.warn(
+                    "airspace", "airspace.pack.skipped", result = "skipped", errorCode = "AIRSPACE_MANIFEST_MISSING",
+                    data = mapOf("packId" to dir.name, "reason" to "no_manifest"),
+                )
                 return@mapNotNull null
             }
             runCatching { AirspaceManifest.parse(manifestFile.readText()) }
                 .map { manifest -> Pack(dir.name, dir, manifest, dirSize(dir)) }
                 .getOrElse { error ->
-                    AppLogger.w("Airspace", "pack_skipped id=${dir.name} reason=${error.message}")
+                    AppLogger.warn(
+                        "airspace", "airspace.pack.skipped", result = "skipped", errorCode = "AIRSPACE_MANIFEST_INVALID",
+                        data = mapOf("packId" to dir.name, "reason" to "invalid_manifest", "detail" to error.message),
+                    )
                     null
                 }
         }.sortedBy { it.id }
@@ -122,11 +128,18 @@ object PackStore {
                 packRoot.copyRecursively(target, overwrite = true)
                 packRoot.deleteRecursively()
             }
-            AppLogger.i(
-                "Airspace",
-                "pack_imported id=$id name=${manifest.displayName} version=${manifest.version} layers=${manifest.layers.size}",
+            val bytes = dirSize(target)
+            AppLogger.info(
+                "airspace", "airspace.pack.imported", result = "completed",
+                data = mapOf(
+                    "packId" to id,
+                    "name" to manifest.displayName,
+                    "version" to manifest.version,
+                    "layerCount" to manifest.layers.size,
+                    "bytes" to bytes,
+                ),
             )
-            Pack(id, target, manifest, dirSize(target))
+            Pack(id, target, manifest, bytes)
         } finally {
             tempRoot.deleteRecursively()
         }
@@ -136,7 +149,10 @@ object PackStore {
         val dir = File(packsRoot(context), packId)
         if (!dir.exists()) return false
         val deleted = dir.deleteRecursively()
-        AppLogger.i("Airspace", "pack_deleted id=$packId ok=$deleted")
+        AppLogger.info(
+            "airspace", "airspace.pack.deleted", result = if (deleted) "completed" else "failed",
+            data = mapOf("packId" to packId, "deleted" to deleted),
+        )
         return deleted
     }
 
@@ -153,13 +169,13 @@ object PackStore {
         if (!file.isFile) return null
         return try {
             if (file.length() > MAX_ENTRY_BYTES) {
-                AppLogger.w("Airspace", "tile_too_large layer=$layerDir z=$z size=${file.length()}")
+                AirspaceTileDiagnostics.tooLarge(layerDir, z, file.length())
                 null
             } else {
                 file.readBytes()
             }
         } catch (e: IOException) {
-            AppLogger.w("Airspace", "tile_read_failed layer=$layerDir z=$z msg=${e.message}")
+            AirspaceTileDiagnostics.readFailed(layerDir, z, e.message)
             null
         }
     }
@@ -173,7 +189,10 @@ object PackStore {
     private fun parseManifest(json: String): AirspaceManifest =
         runCatching { AirspaceManifest.parse(json) }
             .getOrElse { e ->
-                AppLogger.e("Airspace", "manifest_invalid msg=${e.message}")
+                AppLogger.error(
+                    "airspace", "airspace.manifest.invalid", result = "failed", errorCode = "AIRSPACE_MANIFEST_INVALID",
+                    data = mapOf("detail" to e.message),
+                )
                 throw if (e is AirspaceException) e else {
                     AirspaceException(AirspaceException.Kind.MANIFEST_INVALID, e.message, e)
                 }

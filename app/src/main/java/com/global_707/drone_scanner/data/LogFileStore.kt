@@ -9,6 +9,7 @@ import android.os.Environment
 import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.util.Log
+import androidx.annotation.RequiresApi
 import java.io.BufferedWriter
 import java.io.File
 import java.io.FileOutputStream
@@ -183,6 +184,7 @@ object LogFileStore {
         return openNewInPrivateDir(context, startedAtMs)
     }
 
+    @RequiresApi(Build.VERSION_CODES.Q)
     private fun openNewInMediaStore(context: Context, startedAtMs: Long): OpenedLog? {
         val resolver = context.contentResolver
         val taken = listLogs(context).mapTo(HashSet()) { it.name }
@@ -328,6 +330,7 @@ object LogFileStore {
         return listPrivate(context)
     }
 
+    @RequiresApi(Build.VERSION_CODES.Q)
     private fun listMediaStore(context: Context): List<LogFileRef> {
         val out = ArrayList<LogFileRef>()
         val projection = arrayOf(
@@ -372,7 +375,10 @@ object LogFileStore {
     }
 
     private fun listPrivate(context: Context): List<LogFileRef> {
-        val dir = privateDir(context) ?: return emptyList()
+        // 仅查看旧版日志时不能因为列表为空就顺手创建目录；无旧文件应保持零副作用。
+        val base = context.getExternalFilesDir(null) ?: context.filesDir
+        val dir = File(base, "logs")
+        if (!dir.isDirectory) return emptyList()
         val out = ArrayList<LogFileRef>()
         collectPrivate(dir, out)
         return out
