@@ -74,7 +74,6 @@
     <string name="airspace_import_from_picker">从系统文件选择器选择</string>
     <string name="airspace_import_from_folder">从文件夹查找 zip</string>
     <string name="airspace_import_cancel">取消</string>
-    <string name="airspace_import_picker_empty_hint">列表里看不到 zip？在文件管理器或聊天应用里长按 zip → 分享/用其他应用打开 → 无人机检测；也可以在「图层设置」里点「导入」后选择「从文件夹查找 zip」。</string>
     <string name="airspace_folder_no_zip">这个文件夹里没有找到 zip 文件。请重新选择 zip 所在的具体文件夹（例如 Download/QQ）。</string>
     <string name="airspace_folder_pick_title">选择要导入的离线包</string>
     <string name="airspace_folder_pick_hint">从所选文件夹找到以下 zip，点一项开始导入：</string>

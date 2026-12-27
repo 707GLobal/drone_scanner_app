@@ -1,9 +1,6 @@
 package com.global_707.drone_scanner.ui.map
 
 import android.content.Context
-import android.widget.Toast
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -27,11 +24,6 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -48,7 +40,6 @@ import com.global_707.drone_scanner.data.airspace.AirspaceState
 import com.global_707.drone_scanner.ui.theme.AppIcons
 import com.global_707.drone_scanner.ui.theme.DroneTypography
 import com.global_707.drone_scanner.ui.theme.LocalDroneColors
-import kotlinx.coroutines.launch
 
 /**
  * 叠加图层菜单行。
@@ -88,47 +79,12 @@ data class LayerMenuModel(
  * 组装图层菜单模型（三处地图页共用）。
  *
  * 同时负责：进入页面/演示模式变化时刷新一次安装态（纯本地，不联网）；
- * 未安装数据时提供"导入离线包"的文件选择器。
+ * 未安装数据时跳转到图层设置：导入方式选择（系统选择器 / 从文件夹查找 zip）统一在那里，
+ * 不做成"点导入直接弹系统文件选择器"——那条路在部分 ROM 上看不到未索引的 zip。
  */
 @Composable
 fun rememberLayerMenu(context: Context, onOpenLayerSettings: () -> Unit): LayerMenuModel {
     val appContext = context.applicationContext
-    val scope = rememberCoroutineScope()
-    var importing by remember { mutableStateOf(false) }
-
-    val importLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenDocument(),
-    ) { uri ->
-        if (uri == null) {
-            // 系统选择器空白/取消时给出不依赖它的两条替代入口，避免用户以为无解。
-            Toast.makeText(appContext, R.string.airspace_import_picker_empty_hint, Toast.LENGTH_LONG).show()
-            return@rememberLauncherForActivityResult
-        }
-        scope.launch {
-            importing = true
-            val result = AirspaceRepository.importAndRefresh(appContext, uri)
-            importing = false
-            result.fold(
-                onSuccess = { pack ->
-                    Toast.makeText(
-                        appContext,
-                        appContext.getString(R.string.airspace_import_success, pack.name),
-                        Toast.LENGTH_LONG,
-                    ).show()
-                },
-                onFailure = { error ->
-                    Toast.makeText(
-                        appContext,
-                        appContext.getString(
-                            R.string.airspace_import_failed,
-                            error.message ?: appContext.getString(R.string.airspace_import_failed_unknown),
-                        ),
-                        Toast.LENGTH_LONG,
-                    ).show()
-                },
-            )
-        }
-    }
 
     // 演示模式开关会改变"是否注入演示空域"，需重新解析数据源
     LaunchedEffect(AppPrefs.demoMode) { AirspaceRepository.refresh(appContext) }
@@ -137,7 +93,6 @@ fun rememberLayerMenu(context: Context, onOpenLayerSettings: () -> Unit): LayerM
         val catalog = AirspaceState.catalogOf(spec.id)
         val visible = spec.id in AppPrefs.airspaceVisible
         val subtitle = when {
-            importing -> stringResource(R.string.airspace_status_importing)
             catalog == null -> stringResource(R.string.airspace_pack_none)
             catalog.isDemo -> stringResource(R.string.airspace_pack_demo)
             else -> catalog.packName
@@ -150,7 +105,7 @@ fun rememberLayerMenu(context: Context, onOpenLayerSettings: () -> Unit): LayerM
             demo = catalog?.isDemo == true,
             visible = visible,
             hasData = catalog != null,
-            actionLabel = if (catalog == null && !importing) {
+            actionLabel = if (catalog == null) {
                 stringResource(R.string.airspace_action_install)
             } else {
                 null
@@ -158,7 +113,7 @@ fun rememberLayerMenu(context: Context, onOpenLayerSettings: () -> Unit): LayerM
         )
     }
 
-    fun requestImport() = importLauncher.launch(arrayOf("*/*"))
+    fun requestImport() = onOpenLayerSettings()
 
     return LayerMenuModel(
         satellite = AppPrefs.satelliteMap,
@@ -237,7 +192,10 @@ fun LayerMenuPanel(model: LayerMenuModel, onDismiss: () -> Unit) {
             OverlayRow(
                 row = row,
                 onToggle = { model.onToggleOverlay(row.id) },
-                onAction = { model.onOverlayAction(row.id) },
+                onAction = {
+                    model.onOverlayAction(row.id)
+                    onDismiss()
+                },
             )
         }
 
