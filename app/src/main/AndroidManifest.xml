@@ -41,11 +41,49 @@
 
         <activity
             android:name=".MainActivity"
-            android:exported="true">
+            android:exported="true"
+            android:launchMode="singleTop">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
 
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+
+            <!--
+                离线包导入的可靠入口：文件管理器 / QQ / 微信等「分享」或「用其他应用打开」
+                会直接授予 content URI 读取权限，不依赖系统文件选择器是否列出未被索引的 zip。
+                「分享」用 */* 是因为各 ROM/聊天应用给 zip 报的 MIME 不统一（zip、x-zip-compressed、
+                octet-stream 等）；这个入口只标为导入离线包，内容仍由 PackStore.importZip 严格校验。
+                「打开方式」只声明明确的 zip MIME，避免把本应用塞进任意二进制的打开方式列表。
+            -->
+            <intent-filter android:label="@string/airspace_import_share_label">
+                <action android:name="android.intent.action.SEND" />
+
+                <category android:name="android.intent.category.DEFAULT" />
+
+                <data android:mimeType="*/*" />
+            </intent-filter>
+            <intent-filter android:label="@string/airspace_import_share_label">
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+
+                <category android:name="android.intent.category.DEFAULT" />
+
+                <data android:mimeType="*/*" />
+            </intent-filter>
+            <intent-filter android:label="@string/airspace_import_share_label">
+                <action android:name="android.intent.action.VIEW" />
+
+                <category android:name="android.intent.category.DEFAULT" />
+
+                <data android:scheme="content" />
+                <data android:scheme="file" />
+                <data android:mimeType="application/zip" />
+                <data android:mimeType="application/x-zip" />
+                <data android:mimeType="application/x-zip-compressed" />
+                <data android:mimeType="application/zip-compressed" />
+                <data android:mimeType="multipart/x-zip" />
+                <data android:mimeType="application/x-compressed" />
+                <data android:mimeType="application/x-compress" />
             </intent-filter>
         </activity>
     </application>

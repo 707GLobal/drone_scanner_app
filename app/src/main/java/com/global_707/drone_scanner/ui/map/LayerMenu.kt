@@ -99,7 +99,11 @@ fun rememberLayerMenu(context: Context, onOpenLayerSettings: () -> Unit): LayerM
     val importLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument(),
     ) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
+        if (uri == null) {
+            // 系统选择器空白/取消时给出不依赖它的两条替代入口，避免用户以为无解。
+            Toast.makeText(appContext, R.string.airspace_import_picker_empty_hint, Toast.LENGTH_LONG).show()
+            return@rememberLauncherForActivityResult
+        }
         scope.launch {
             importing = true
             val result = AirspaceRepository.importAndRefresh(appContext, uri)

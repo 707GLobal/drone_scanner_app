@@ -1,5 +1,7 @@
 package com.global_707.drone_scanner.ui.screens
 
+import android.content.Intent
+import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -12,10 +14,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -45,12 +50,16 @@ import com.global_707.drone_scanner.data.airspace.AirspaceLayerSpec
 import com.global_707.drone_scanner.data.airspace.AirspaceLayers
 import com.global_707.drone_scanner.data.airspace.AirspaceRepository
 import com.global_707.drone_scanner.data.airspace.AirspaceState
+import com.global_707.drone_scanner.data.airspace.AirspaceZipDocument
+import com.global_707.drone_scanner.data.airspace.AirspaceZipDocuments
 import com.global_707.drone_scanner.data.airspace.PackSummary
 import com.global_707.drone_scanner.ui.components.SectionCard
 import com.global_707.drone_scanner.ui.map.layerTitleRes
 import com.global_707.drone_scanner.ui.theme.DroneTypography
 import com.global_707.drone_scanner.ui.theme.LocalDroneColors
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Locale
 
 /**
@@ -74,46 +83,100 @@ fun LayerSettingsScreen(onBack: () -> Unit) {
     var importing by remember { mutableStateOf(false) }
     /** 本次导入要绑定的图层（每个图层的「导入」按钮都会设置它） */
     var importTargetLayer by remember { mutableStateOf<String?>(null) }
+    /** 已点「导入」、正在选择导入方式的图层 */
+    var importMenuTarget by remember { mutableStateOf<String?>(null) }
+    /** 从文件夹列出的 zip 候选（等待用户点选） */
+    var pendingFolderImport by remember { mutableStateOf<PendingFolderImport?>(null) }
     var pendingDelete by remember { mutableStateOf<PackSummary?>(null) }
+
+    fun releaseTreePermission(treeUri: Uri) {
+        // 枚举候选/导入结束后释放持久授权，避免每选一次文件夹都累积一条授权记录。
+        runCatching {
+            appContext.contentResolver.releasePersistableUriPermission(
+                treeUri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION,
+            )
+        }
+    }
+
+    fun importFromUri(uri: Uri, layerId: String?, treeUriToRelease: Uri? = null) {
+        scope.launch {
+            importing = true
+            try {
+                val result = AirspaceRepository.importAndRefresh(appContext, uri)
+                result.fold(
+                    onSuccess = { pack ->
+                        if (layerId != null && layerId !in pack.layerIds) {
+                            Toast.makeText(
+                                appContext,
+                                appContext.getString(R.string.layer_settings_import_not_for_layer, pack.name),
+                                Toast.LENGTH_LONG,
+                            ).show()
+                        } else {
+                            if (layerId != null) {
+                                AppPrefs.savePackForLayer(layerId, pack.id)
+                                AirspaceRepository.refresh(appContext)
+                            }
+                            Toast.makeText(
+                                appContext,
+                                appContext.getString(R.string.airspace_import_success, pack.name),
+                                Toast.LENGTH_LONG,
+                            ).show()
+                        }
+                    },
+                    onFailure = { error ->
+                        Toast.makeText(
+                            appContext,
+                            appContext.getString(
+                                R.string.airspace_import_failed,
+                                error.message ?: appContext.getString(R.string.airspace_import_failed_unknown),
+                            ),
+                            Toast.LENGTH_LONG,
+                        ).show()
+                    },
+                )
+            } finally {
+                importing = false
+                if (treeUriToRelease != null) releaseTreePermission(treeUriToRelease)
+            }
+        }
+    }
 
     val importLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument(),
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
+        importFromUri(uri, importTargetLayer)
+    }
+
+    val folderLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocumentTree(),
+    ) { treeUri ->
+        if (treeUri == null) return@rememberLauncherForActivityResult
         val layerId = importTargetLayer
+        // 先取得持久读授权，随后在后台枚举子文件；退出对话框/导入结束再释放。
+        runCatching {
+            appContext.contentResolver.takePersistableUriPermission(
+                treeUri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION,
+            )
+        }
         scope.launch {
-            importing = true
-            val result = AirspaceRepository.importAndRefresh(appContext, uri)
-            importing = false
-            result.fold(
-                onSuccess = { pack ->
-                    if (layerId != null && layerId !in pack.layerIds) {
-                        Toast.makeText(
-                            appContext,
-                            appContext.getString(R.string.layer_settings_import_not_for_layer, pack.name),
-                            Toast.LENGTH_LONG,
-                        ).show()
+            val outcome = withContext(Dispatchers.IO) {
+                runCatching { AirspaceZipDocuments.listZipDocuments(appContext, treeUri) }
+            }
+            outcome.fold(
+                onSuccess = { docs ->
+                    if (docs.isEmpty()) {
+                        releaseTreePermission(treeUri)
+                        Toast.makeText(appContext, R.string.airspace_folder_no_zip, Toast.LENGTH_LONG).show()
                     } else {
-                        if (layerId != null) {
-                            AppPrefs.savePackForLayer(layerId, pack.id)
-                            AirspaceRepository.refresh(appContext)
-                        }
-                        Toast.makeText(
-                            appContext,
-                            appContext.getString(R.string.airspace_import_success, pack.name),
-                            Toast.LENGTH_LONG,
-                        ).show()
+                        pendingFolderImport = PendingFolderImport(layerId, treeUri, docs)
                     }
                 },
-                onFailure = { error ->
-                    Toast.makeText(
-                        appContext,
-                        appContext.getString(
-                            R.string.airspace_import_failed,
-                            error.message ?: appContext.getString(R.string.airspace_import_failed_unknown),
-                        ),
-                        Toast.LENGTH_LONG,
-                    ).show()
+                onFailure = {
+                    releaseTreePermission(treeUri)
+                    Toast.makeText(appContext, R.string.airspace_folder_read_failed, Toast.LENGTH_LONG).show()
                 },
             )
         }
@@ -125,6 +188,12 @@ fun LayerSettingsScreen(onBack: () -> Unit) {
         // 说明放最前面（用户要求：先说明"每个图层可独立选择"，再看具体配置）
         Text(
             text = stringResource(R.string.layer_settings_intro),
+            style = DroneTypography.label,
+            color = colors.mutedForeground,
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = stringResource(R.string.layer_settings_import_tip),
             style = DroneTypography.label,
             color = colors.mutedForeground,
         )
@@ -142,13 +211,106 @@ fun LayerSettingsScreen(onBack: () -> Unit) {
                     AppPrefs.savePackForLayer(spec.id, packId)
                     scope.launch { AirspaceRepository.refresh(appContext) }
                 },
-                onImport = {
-                    importTargetLayer = spec.id
-                    importLauncher.launch(arrayOf("*/*"))
-                },
+                onImport = { importMenuTarget = spec.id },
                 onDelete = { pendingDelete = it },
             )
         }
+    }
+
+    importMenuTarget?.let { targetLayer ->
+        AlertDialog(
+            onDismissRequest = { importMenuTarget = null },
+            title = { Text(stringResource(R.string.airspace_import_title)) },
+            text = {
+                Column {
+                    Text(
+                        text = stringResource(R.string.airspace_import_choose_method),
+                        style = DroneTypography.body,
+                        color = colors.foreground,
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    TextButton(
+                        onClick = {
+                            importMenuTarget = null
+                            importTargetLayer = targetLayer
+                            importLauncher.launch(arrayOf("*/*"))
+                        },
+                        enabled = !importing,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(stringResource(R.string.airspace_import_from_picker))
+                    }
+                    TextButton(
+                        onClick = {
+                            importMenuTarget = null
+                            importTargetLayer = targetLayer
+                            folderLauncher.launch(null)
+                        },
+                        enabled = !importing,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(stringResource(R.string.airspace_import_from_folder))
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { importMenuTarget = null }) {
+                    Text(stringResource(R.string.airspace_import_cancel))
+                }
+            },
+        )
+    }
+
+    pendingFolderImport?.let { pending ->
+        AlertDialog(
+            onDismissRequest = {
+                pendingFolderImport = null
+                releaseTreePermission(pending.treeUri)
+            },
+            title = { Text(stringResource(R.string.airspace_folder_pick_title)) },
+            text = {
+                Column(
+                    Modifier
+                        .heightIn(max = 360.dp)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    Text(
+                        text = stringResource(R.string.airspace_folder_pick_hint),
+                        style = DroneTypography.body,
+                        color = colors.mutedForeground,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    pending.candidates.forEach { doc ->
+                        TextButton(
+                            onClick = {
+                                pendingFolderImport = null
+                                importFromUri(doc.uri, pending.layerId, pending.treeUri)
+                            },
+                            enabled = !importing,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text = doc.sizeBytes?.takeIf { it >= 0 }?.let { "${doc.name} · ${formatPackSize(it)}" }
+                                    ?: doc.name,
+                                style = DroneTypography.body,
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        pendingFolderImport = null
+                        releaseTreePermission(pending.treeUri)
+                    },
+                ) {
+                    Text(stringResource(R.string.airspace_import_cancel))
+                }
+            },
+        )
     }
 
     pendingDelete?.let { pack ->
@@ -325,3 +487,9 @@ internal fun formatPackSize(bytes: Long): String {
         String.format(Locale.US, "%.1f MB", kb / 1024.0)
     }
 }
+
+private data class PendingFolderImport(
+    val layerId: String?,
+    val treeUri: Uri,
+    val candidates: List<AirspaceZipDocument>,
+)

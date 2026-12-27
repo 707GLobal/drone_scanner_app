@@ -65,12 +65,25 @@
     <string name="airspace_status_importing">正在导入…</string>
     <string name="airspace_action_install">导入</string>
     <string name="airspace_import_success">数据包已导入：%1$s</string>
+    <string name="airspace_import_success_open_layer">数据包已导入并选用：%1$s。请在地图图层菜单打开对应图层开关</string>
     <string name="airspace_import_failed">导入失败：%1$s</string>
     <string name="airspace_import_failed_unknown">未知错误</string>
+    <string name="airspace_import_title">导入空域离线包</string>
+    <string name="airspace_import_share_label">导入空域离线包</string>
+    <string name="airspace_import_choose_method">系统文件选择器可能不显示刚复制或刚接收、尚未被系统索引的 zip。\n\n可以在文件管理器、QQ 或微信里长按 zip，选择「分享」或「用其他应用打开」→「无人机检测」；也可以直接让本应用从 zip 所在的文件夹里查找。</string>
+    <string name="airspace_import_from_picker">从系统文件选择器选择</string>
+    <string name="airspace_import_from_folder">从文件夹查找 zip</string>
+    <string name="airspace_import_cancel">取消</string>
+    <string name="airspace_import_picker_empty_hint">列表里看不到 zip？在文件管理器或聊天应用里长按 zip → 分享/用其他应用打开 → 无人机检测；也可以在「图层设置」里点「导入」后选择「从文件夹查找 zip」。</string>
+    <string name="airspace_folder_no_zip">这个文件夹里没有找到 zip 文件。请重新选择 zip 所在的具体文件夹（例如 Download/QQ）。</string>
+    <string name="airspace_folder_pick_title">选择要导入的离线包</string>
+    <string name="airspace_folder_pick_hint">从所选文件夹找到以下 zip，点一项开始导入：</string>
+    <string name="airspace_folder_read_failed">无法读取所选文件夹，请换一个文件夹再试</string>
 
     <!-- 图层设置（与搜索/显示/日志设置并列的独立页面） -->
     <string name="layer_settings">图层设置</string>
     <string name="layer_settings_intro">每个图层可独立选择数据包；数据只保存在本机、不联网。</string>
+    <string name="layer_settings_import_tip">找不到 zip？点「导入」后可选「从文件夹查找 zip」，或在文件管理器/聊天应用里长按 zip，分享或「用其他应用打开」给「无人机检测」。</string>
     <string name="layer_settings_pack_label">数据包</string>
     <string name="layer_settings_none">未选择</string>
     <string name="layer_settings_no_pack">还没有导入数据包</string>

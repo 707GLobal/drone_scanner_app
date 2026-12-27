@@ -1,5 +1,6 @@
 package com.global_707.drone_scanner
 
+import android.content.Intent
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
@@ -16,6 +17,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -30,11 +33,14 @@ import androidx.compose.runtime.toMutableStateList
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.global_707.drone_scanner.data.AppLogger
 import com.global_707.drone_scanner.data.AppPrefs
 import com.global_707.drone_scanner.data.ScannerController
+import com.global_707.drone_scanner.data.airspace.AirspaceExternalImport
+import com.global_707.drone_scanner.data.airspace.AirspaceImportIntents
 import com.global_707.drone_scanner.ui.screens.AboutScreen
 import com.global_707.drone_scanner.ui.theme.AppMotion
 import com.global_707.drone_scanner.ui.screens.DisplaySettingsScreen
@@ -48,18 +54,65 @@ import com.global_707.drone_scanner.ui.screens.SettingsScreen
 import com.global_707.drone_scanner.ui.theme.DroneScannerTheme
 
 class MainActivity : ComponentActivity() {
+    /** 本次/上次已处理的导入 URI key，配置变化重建时用于跳过同一 Intent。 */
+    private var lastHandledImportKey: String? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         AppPrefs.init(applicationContext)
         // 日志模块：按用户设置决定是否自动开始记录（自动模式）
         AppLogger.init(applicationContext, AppPrefs.logMode)
         enableEdgeToEdge()
+        // 配置变化重建时 savedInstanceState 带已处理 key；如果仍是同一 URI 就跳过，
+        // 但如果重建时带了新的分享 Intent（key 不同），仍然要导入。
+        handleImportIntent(intent, savedInstanceState?.getString(STATE_HANDLED_IMPORT_KEY))
         setContent {
             DroneScannerTheme {
                 DroneScannerRoot()
+                AirspaceExternalImportDialog()
             }
         }
     }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        // 新的分享/打开事件即使 URI 与上一次相同也应重新导入。
+        handleImportIntent(intent, null)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        lastHandledImportKey?.let { outState.putString(STATE_HANDLED_IMPORT_KEY, it) }
+    }
+
+    private fun handleImportIntent(intent: Intent?, previouslyHandledKey: String?) {
+        val peek = AirspaceImportIntents.peekFrom(intent).joinToString("|") { it.toString() }
+        if (peek.isEmpty()) return
+        if (peek == previouslyHandledKey) {
+            AirspaceImportIntents.takeFrom(intent)
+            return
+        }
+        val uris = AirspaceImportIntents.takeFrom(intent)
+        if (uris.isEmpty()) return
+        lastHandledImportKey = peek
+        AirspaceExternalImport.submit(applicationContext, uris)
+    }
+
+    private companion object {
+        const val STATE_HANDLED_IMPORT_KEY = "handled_airspace_import_key"
+    }
+}
+
+@Composable
+private fun AirspaceExternalImportDialog() {
+    if (!AirspaceExternalImport.importing) return
+    AlertDialog(
+        onDismissRequest = {},
+        title = { Text(stringResource(R.string.airspace_import_title)) },
+        text = { Text(stringResource(R.string.airspace_status_importing)) },
+        confirmButton = {},
+    )
 }
 
 /** 页面层级（用于判断导航前进/后退方向） */
